@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
   Bell,
@@ -30,13 +30,15 @@ import { HeaderSearch } from './components/HeaderSearch';
 import { HelpModal } from './components/HelpModal';
 import { WatchRibbon } from './components/WatchRibbon';
 import { useMarketSocket } from './hooks/useMarketSocket';
-import { Arbitrage } from './pages/Arbitrage';
 import { CommandCenter } from './pages/CommandCenter';
-import { ItemDetail } from './pages/ItemDetail';
-import { Overnight } from './pages/Overnight';
-import { Scanner } from './pages/Scanner';
-import { Settings, type SettingsSubTab } from './pages/Settings';
-import { Watchlist } from './pages/Watchlist';
+import type { SettingsSubTab } from './pages/Settings';
+
+const Arbitrage = lazy(() => import('./pages/Arbitrage').then((m) => ({ default: m.Arbitrage })));
+const ItemDetail = lazy(() => import('./pages/ItemDetail').then((m) => ({ default: m.ItemDetail })));
+const Overnight = lazy(() => import('./pages/Overnight').then((m) => ({ default: m.Overnight })));
+const Scanner = lazy(() => import('./pages/Scanner').then((m) => ({ default: m.Scanner })));
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
+const Watchlist = lazy(() => import('./pages/Watchlist').then((m) => ({ default: m.Watchlist })));
 import type {
   AlertItem,
   MarketStatus,
@@ -668,81 +670,97 @@ export default function App() {
             selectedItemId !== null ? 'py-4' : 'py-6'
           }`}
         >
-          {selectedItemId !== null ? (
-            <ItemDetail
-              itemId={selectedItemId}
-              backLabel={TAB_LABELS[activeTab]}
-              isStarred={starredIds.has(selectedItemId)}
-              tickVersion={tickVersion}
-              onBack={closeItemPage}
-              onToggleStar={handleToggleWatch}
-            />
-          ) : (
-            <>
-              {activeTab === 'command' && (
-                <CommandCenter
-                  cashStack={cashStack}
-                  mode={mode}
-                  onChangeMode={setMode}
-                  mlBoost={mlBoost}
-                  onToggleMlBoost={() => setMlBoost((b) => !b)}
-                  tradeData={tradeData}
-                  starredIds={starredIds}
-                  loading={loadingTrades}
-                  onRefresh={handleManualRefresh}
-                  onToggleWatch={handleToggleWatch}
-                  onOpenChart={openItemPage}
-                  onOpenMlLab={() => {
-                    navigateTab('settings');
-                    setSettingsSubTab('ml');
-                  }}
-                />
-              )}
+          <Suspense
+            fallback={
+              <div className="flex h-72 items-center justify-center text-xs text-zinc-500">
+                Loading terminal view...
+              </div>
+            }
+          >
+            {selectedItemId !== null ? (
+              <ItemDetail
+                itemId={selectedItemId}
+                backLabel={TAB_LABELS[activeTab]}
+                isStarred={starredIds.has(selectedItemId)}
+                tickVersion={tickVersion}
+                onBack={closeItemPage}
+                onToggleStar={handleToggleWatch}
+              />
+            ) : (
+              <>
+                {activeTab === 'command' && (
+                  <CommandCenter
+                    cashStack={cashStack}
+                    members={members}
+                    tickVersion={tickVersion}
+                    mode={mode}
+                    onChangeMode={setMode}
+                    mlBoost={mlBoost}
+                    onToggleMlBoost={() => setMlBoost((b) => !b)}
+                    tradeData={tradeData}
+                    starredIds={starredIds}
+                    loading={loadingTrades}
+                    onRefresh={handleManualRefresh}
+                    onToggleWatch={handleToggleWatch}
+                    onOpenChart={openItemPage}
+                    onOpenMlLab={() => {
+                      navigateTab('settings');
+                      setSettingsSubTab('ml');
+                    }}
+                  />
+                )}
 
-              {activeTab === 'overnight' && (
-                <Overnight
-                  cashStack={cashStack}
-                  members={members}
-                  mlBoost={mlBoost}
-                  onToggleMlBoost={() => setMlBoost((b) => !b)}
-                  starredIds={starredIds}
-                  tickVersion={tickVersion}
-                  onToggleWatch={handleToggleWatch}
-                  onOpenChart={openItemPage}
-                  onOpenMlLab={() => {
-                    navigateTab('settings');
-                    setSettingsSubTab('ml');
-                  }}
-                />
-              )}
+                {activeTab === 'overnight' && (
+                  <Overnight
+                    cashStack={cashStack}
+                    members={members}
+                    mlBoost={mlBoost}
+                    onToggleMlBoost={() => setMlBoost((b) => !b)}
+                    starredIds={starredIds}
+                    tickVersion={tickVersion}
+                    onToggleWatch={handleToggleWatch}
+                    onOpenChart={openItemPage}
+                    onOpenMlLab={() => {
+                      navigateTab('settings');
+                      setSettingsSubTab('ml');
+                    }}
+                  />
+                )}
 
-              {activeTab === 'watchlist' && (
-                <Watchlist
-                  tickVersion={tickVersion}
-                  watchlistVersion={watchlistVersion}
-                  onWatchlistChanged={refreshWatchlist}
-                  onOpenChart={openItemPage}
-                />
-              )}
+                {activeTab === 'watchlist' && (
+                  <Watchlist
+                    tickVersion={tickVersion}
+                    watchlistVersion={watchlistVersion}
+                    onWatchlistChanged={refreshWatchlist}
+                    onOpenChart={openItemPage}
+                  />
+                )}
 
-              {activeTab === 'scanner' && (
-                <Scanner members={members} tickVersion={tickVersion} onOpenChart={openItemPage} />
-              )}
+                {activeTab === 'scanner' && (
+                  <Scanner
+                    members={members}
+                    tickVersion={tickVersion}
+                    starredIds={starredIds}
+                    onToggleWatch={handleToggleWatch}
+                    onOpenChart={openItemPage}
+                  />
+                )}
 
-              {activeTab === 'arbitrage' && (
-                <Arbitrage members={members} tickVersion={tickVersion} onOpenChart={openItemPage} />
-              )}
+                {activeTab === 'arbitrage' && (
+                  <Arbitrage members={members} tickVersion={tickVersion} onOpenChart={openItemPage} />
+                )}
 
-              {activeTab === 'settings' && (
-                <Settings
-                  activeSubTab={settingsSubTab}
-                  onChangeSubTab={setSettingsSubTab}
-                  onSettingsSaved={handleSettingsSaved}
-                  onModelUpdated={() => setTickVersion((v) => v + 1)}
-                />
-              )}
-            </>
-          )}
+                {activeTab === 'settings' && (
+                  <Settings
+                    activeSubTab={settingsSubTab}
+                    onChangeSubTab={setSettingsSubTab}
+                    onSettingsSaved={handleSettingsSaved}
+                    onModelUpdated={() => setTickVersion((v) => v + 1)}
+                  />
+                )}
+              </>
+            )}
+          </Suspense>
         </main>
 
         {/* Quiet Brand Footer */}

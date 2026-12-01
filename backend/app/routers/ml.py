@@ -14,7 +14,16 @@ router = APIRouter(prefix="/api/ml", tags=["ml"], dependencies=[Depends(require_
 @router.get("/status")
 async def get_ml_status(request: Request) -> dict[str, Any]:
     ml = request.app.state.ml_predictor
-    return ml.get_status()
+    repo = request.app.state.repo
+    status = ml.get_status()
+    status["live_accuracy"] = await repo.get_ml_live_accuracy(days=14)
+    return status
+
+
+@router.get("/live-accuracy")
+async def get_ml_live_accuracy(request: Request, days: int = 14) -> dict[str, Any]:
+    repo = request.app.state.repo
+    return await repo.get_ml_live_accuracy(days=max(1, min(90, days)))
 
 
 @router.post("/train")

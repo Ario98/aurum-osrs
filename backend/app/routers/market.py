@@ -246,22 +246,131 @@ async def market_scanner(
         "flip_sharpe",
         "zscore_7d",
         "ofi_1h",
+        "ml_prob_12h",
+        "ml_pred_12h_roi",
+        "ml_prob_4h",
         "name",
     }
     sort_field = sort_by if sort_by in valid_sort_fields else "overall_score"
     reverse = sort_dir == "desc"
 
+    ml = getattr(request.app.state, "ml_predictor", None)
+    settings = getattr(request.app.state, "settings", None)
+    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings) if settings is not None else True
+    ml_preds = ml.predictions if (ml_allowed and ml is not None and ml.loaded) else {}
+
     def _sort_key(item: Any) -> Any:
+        if sort_field == "ml_prob_12h":
+            p = ml_preds.get(item.id)
+            return p.prob_12h_win if p is not None else -1e18
+        if sort_field == "ml_pred_12h_roi":
+            p = ml_preds.get(item.id)
+            return p.pred_12h_roi_pct if p is not None else -1e18
+        if sort_field == "ml_prob_4h":
+            p = ml_preds.get(item.id)
+            return p.prob_4h_win if p is not None else -1e18
         val = getattr(item, sort_field, 0)
         if val is None:
             return "" if sort_field == "name" else -1e18
         return val
 
     filtered.sort(key=_sort_key, reverse=reverse)
+    items_out = []
+    for m in filtered[:limit]:
+        d = m.to_dict()
+        pred = ml_preds.get(m.id)
+        d["ml"] = pred.to_dict() if pred is not None else None
+        items_out.append(d)
+
     return {
         "total_matched": len(filtered),
         "recompute_ms": round(state.last_recompute_ms, 2),
-        "items": [m.to_dict() for m in filtered[:limit]],
+        "items": items_out,
+    }
+
+
+@router.get("/pulse")
+async def get_market_pulse(
+    request: Request,
+    members: bool = Query(default=True),
+    limit: int = Query(default=6, ge=3, le=12),
+) -> dict[str, Any]:
+    """Live market-wide anomaly feed: Volume Spikes, Fresh Dumps (<15m), and Buying Pressure Surges."""
+    state = request.app.state.market_state
+    ml = getattr(request.app.state, "ml_predictor", None)
+    settings = getattr(request.app.state, "settings", None)
+    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings) if settings is not None else True
+    ml_preds = ml.predictions if (ml_allowed and ml is not None and ml.loaded) else {}
+
+    vol_spikes: list[tuple[float, Any]] = []
+    fresh_dumps: list[tuple[float, Any]] = []
+    buying_surges: list[tuple[float, Any]] = []
+
+    for m in state.metrics.values():
+        if not members and m.members:
+            continue
+        if not m.high or not m.low or m.high <= 0 or m.low <= 0:
+            continue
+        if "STALE_QUOTE" in m.manipulation_flags or "QUEUE_LOCKED" in m.manipulation_flags:
+            continue
+        if m.safety_score < 35 or m.vol_24h < 40 or m.vol_1h < 5:
+            continue
+        mid = m.mid_price or ((m.high + m.low) // 2)
+        hourly_gp_vol = mid * m.vol_1h
+        if hourly_gp_vol < 150_000:
+            continue
+
+        # 1. Unusual Volume Spikes (>= 2.2x normal 24h pace)
+        if m.volume_spike_ratio >= 2.2 and m.vol_1h >= 15:
+            vol_spikes.append((m.volume_spike_ratio * (1.0 + min(2.0, hourly_gp_vol / 10_000_000)), m))
+
+        # 2. Fresh Dumps (active quote < 15m old, meaningful negative drop/zscore)
+        quote_age = min(
+            m.low_age_sec if m.low_age_sec is not None else 9999,
+            m.high_age_sec if m.high_age_sec is not None else 9999,
+        )
+        if quote_age <= 900 and (m.dump_drop_pct >= 3.0 or m.zscore_24h <= -1.8) and m.safety_score >= 45:
+            dump_rank = m.dump_drop_pct * 2.0 + abs(min(0.0, m.zscore_24h)) * 4.0 + (m.dump_sniper_score * 0.15)
+            fresh_dumps.append((dump_rank, m))
+
+        # 3. Strong Buying Pressure Surges (aggressive ask-lifting with positive spread)
+        if m.ofi_1h >= 0.35 and m.ofi_5m >= 0.15 and m.vol_1h >= 20 and m.net_margin > 0:
+            buy_rank = (m.ofi_1h * 0.65 + m.ofi_5m * 0.35) * 100.0 + min(25.0, m.net_roi_pct * 3.0)
+            buying_surges.append((buy_rank, m))
+
+    vol_spikes.sort(key=lambda x: x[0], reverse=True)
+    fresh_dumps.sort(key=lambda x: x[0], reverse=True)
+    buying_surges.sort(key=lambda x: x[0], reverse=True)
+
+    def _pack(m: Any) -> dict[str, Any]:
+        pred = ml_preds.get(m.id)
+        return {
+            "id": m.id,
+            "name": m.name,
+            "icon": m.icon,
+            "low": m.low,
+            "high": m.high,
+            "net_margin": m.net_margin,
+            "net_roi_pct": round(m.net_roi_pct, 2),
+            "vol_1h": m.vol_1h,
+            "vol_24h": m.vol_24h,
+            "volume_spike_ratio": round(m.volume_spike_ratio, 2),
+            "ofi_5m": round(m.ofi_5m, 2),
+            "ofi_1h": round(m.ofi_1h, 2),
+            "price_change_1h_pct": round(m.price_change_1h_pct, 2),
+            "dump_drop_pct": round(m.dump_drop_pct, 2),
+            "zscore_24h": round(m.zscore_24h, 2),
+            "low_age_sec": m.low_age_sec,
+            "high_age_sec": m.high_age_sec,
+            "safety_score": m.safety_score,
+            "ml": pred.to_dict() if pred is not None else None,
+        }
+
+    return {
+        "timestamp": state.last_latest_update or int(time.time()),
+        "volume_spikes": [_pack(m) for _, m in vol_spikes[:limit]],
+        "fresh_dumps": [_pack(m) for _, m in fresh_dumps[:limit]],
+        "buying_pressure": [_pack(m) for _, m in buying_surges[:limit]],
     }
 
 

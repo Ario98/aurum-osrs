@@ -482,3 +482,34 @@ async def test_ml_walk_forward_training_and_inference(tmp_path: Path):
     assert pred.band_low_12h <= pred.target_12h_price <= pred.band_high_12h
     d = pred.to_dict()
     assert "pred_4h_roi_pct" in d and d["target_12h_price"] == pred.target_12h_price
+
+    # Verify live ML accuracy snapshot logging + grading round-trip
+    db2 = Database(db_path)
+    await db2.connect()
+    repo2 = Repository(db2)
+    logged = await repo2.log_ml_snapshots(state, predictor, max_items=10)
+    assert logged >= 1
+    acc = await repo2.get_ml_live_accuracy(days=14)
+    assert acc["total_logged"] >= 1
+    assert "horizon_4h" in acc and "horizon_12h" in acc
+    await db2.close()
+
+
+def test_market_pulse_and_watchlist_sparkline():
+    from app.routers import market as market_router
+    from app.routers.watchlist import _build_sparkline_24h
+    from fastapi import FastAPI
+
+    state = _build_sample_state()
+    spark = _build_sparkline_24h(4151, state, state.metrics[4151].mid_price)
+    assert len(spark) >= 2
+
+    app = FastAPI()
+    app.state.market_state = state
+    app.include_router(market_router.router)
+    client = TestClient(app)
+
+    res = client.get("/api/market/pulse?members=true&limit=6")
+    assert res.status_code == 200
+    body = res.json()
+    assert "volume_spikes" in body and "fresh_dumps" in body and "buying_pressure" in body

@@ -520,7 +520,38 @@ export interface WatchlistItem {
   zscore_7d: number;
   safety_score: number;
   is_tax_exempt: boolean;
+  sparkline_24h?: number[];
+  ml?: MLPrediction | null;
   triggered: string[];
+}
+
+export interface MarketPulseItem {
+  id: number;
+  name: string;
+  icon: string;
+  low: number | null;
+  high: number | null;
+  net_margin: number;
+  net_roi_pct: number;
+  vol_1h: number;
+  vol_24h: number;
+  volume_spike_ratio: number;
+  ofi_5m: number;
+  ofi_1h: number;
+  price_change_1h_pct: number;
+  dump_drop_pct: number;
+  zscore_24h: number;
+  low_age_sec: number | null;
+  high_age_sec: number | null;
+  safety_score: number;
+  ml?: MLPrediction | null;
+}
+
+export interface MarketPulseResponse {
+  timestamp: number;
+  volume_spikes: MarketPulseItem[];
+  fresh_dumps: MarketPulseItem[];
+  buying_pressure: MarketPulseItem[];
 }
 
 export interface CandleTableStats {
@@ -667,6 +698,42 @@ export interface MLReport {
   feature_importances?: Array<{ feature: string; importance_pct: number }>;
 }
 
+export interface MLLiveAccuracyHorizon {
+  graded_count: number;
+  win_rate_pct: number | null;
+  avg_realized_roi_pct: number | null;
+  high_conf_count: number;
+  high_conf_win_rate_pct: number | null;
+  high_conf_avg_roi_pct: number | null;
+}
+
+export interface MLLiveAccuracyRecord {
+  snapshot_ts: number;
+  item_id: number;
+  item_name: string;
+  entry_low: number;
+  prob_4h_pct: number;
+  pred_4h_roi_pct: number;
+  actual_4h_high: number | null;
+  actual_4h_roi_pct: number | null;
+  won_4h: boolean | null;
+  prob_12h_pct: number;
+  pred_12h_roi_pct: number;
+  actual_12h_high: number | null;
+  actual_12h_roi_pct: number | null;
+  won_12h: boolean | null;
+}
+
+export interface MLLiveAccuracy {
+  window_days: number;
+  total_logged: number;
+  first_snapshot_ts: number | null;
+  last_snapshot_ts: number | null;
+  horizon_4h: MLLiveAccuracyHorizon;
+  horizon_12h: MLLiveAccuracyHorizon;
+  recent: MLLiveAccuracyRecord[];
+}
+
 export interface MLStatusResponse {
   loaded: boolean;
   validated: boolean;
@@ -677,4 +744,5 @@ export interface MLStatusResponse {
   training_started_at: number | null;
   last_train_error: string | null;
   report: MLReport | null;
+  live_accuracy?: MLLiveAccuracy;
 }

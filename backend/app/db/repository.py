@@ -903,3 +903,294 @@ class Repository:
             "pruned": pruned,
             "total_backups": min(len(existing), keep_last),
         }
+
+    # ------------------------------------------------------------------
+    # Live Out-of-Sample ML Prediction Accuracy Tracking
+    # ------------------------------------------------------------------
+    async def log_ml_snapshots(self, state: Any, ml_predictor: Any, max_items: int = 50) -> int:
+        """Record hourly out-of-sample snapshots of top liquid ML predictions for live grading."""
+        if not ml_predictor or not ml_predictor.loaded or not ml_predictor.predictions:
+            return 0
+        now = int(time.time())
+        # Bucket to current hour so restarts never duplicate the same hour's snapshot
+        snap_ts = (now // 3600) * 3600
+        async with self.db.conn.execute(
+            "SELECT COUNT(*) FROM ml_prediction_log WHERE snapshot_ts = ?", (snap_ts,)
+        ) as cur:
+            already = int((await cur.fetchone())[0])
+        if already >= 10:
+            return 0
+
+        # Pick top liquid items with real volume (sorted by conviction + liquidity)
+        candidates: list[tuple[float, Any, Any]] = []
+        for item_id, pred in ml_predictor.predictions.items():
+            m = state.metrics.get(item_id)
+            if not m or not m.low or not m.high or m.low <= 0 or m.high <= 0:
+                continue
+            if m.vol_1h < 5 or m.vol_24h < 40 or m.safety_score < 45:
+                continue
+            if "STALE_QUOTE" in m.manipulation_flags or "QUEUE_LOCKED" in m.manipulation_flags:
+                continue
+            score = pred.prob_12h_win * 0.55 + pred.prob_4h_win * 0.45
+            candidates.append((score, m, pred))
+
+        if not candidates:
+            return 0
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        # Keep top half high-conviction + stratified sample across middle so calibration is honest
+        picked = candidates[: max(20, max_items // 2)]
+        rest = candidates[len(picked) :]
+        if rest:
+            step = max(1, len(rest) // max(1, max_items - len(picked)))
+            picked.extend(rest[::step][: max_items - len(picked)])
+
+        rows = [
+            (
+                snap_ts,
+                int(m.id),
+                str(m.name),
+                int(m.suggested_buy or m.low),
+                int(m.suggested_sell or m.high),
+                1 if m.is_tax_exempt else 0,
+                round(pred.prob_4h_win * 100.0, 2),
+                round(pred.prob_12h_win * 100.0, 2),
+                round(pred.pred_4h_roi_pct, 3),
+                round(pred.pred_12h_roi_pct, 3),
+                pred.target_4h_price,
+                pred.target_12h_price,
+            )
+            for _, m, pred in picked
+        ]
+        async with self.db.write_lock:
+            await self.db.conn.executemany(
+                """
+                INSERT OR IGNORE INTO ml_prediction_log (
+                    snapshot_ts, item_id, item_name, entry_low, entry_high, is_tax_exempt,
+                    prob_4h_pct, prob_12h_pct, pred_4h_roi_pct, pred_12h_roi_pct,
+                    target_4h_price, target_12h_price
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+            await self.db.conn.commit()
+        return len(rows)
+
+    async def grade_ml_snapshots(self) -> dict[str, int]:
+        """Grade matured 4h and 12h ML snapshots against realized post-2%-tax GE candle prices."""
+        import numpy as np
+        from app.engine.tax import compute_ge_tax
+
+        now = int(time.time())
+        graded_4h = 0
+        graded_12h = 0
+
+        # 1. Grade 4h horizon (>= 4.5h matured so all 4 hourly buckets are closed)
+        cutoff_4h = now - int(4.5 * 3600)
+        async with self.db.conn.execute(
+            """
+            SELECT id, snapshot_ts, item_id, entry_low, is_tax_exempt
+            FROM ml_prediction_log
+            WHERE graded_4h_at IS NULL AND snapshot_ts <= ?
+            ORDER BY snapshot_ts ASC
+            LIMIT 400
+            """,
+            (cutoff_4h,),
+        ) as cur:
+            due_4h = await cur.fetchall()
+
+        updates_4h: list[tuple[Any, ...]] = []
+        for r in due_4h:
+            snap_ts = int(r["snapshot_ts"])
+            iid = int(r["item_id"])
+            entry = max(1, int(r["entry_low"]))
+            exempt = bool(r["is_tax_exempt"])
+            async with self.db.conn.execute(
+                """
+                SELECT avg_high, high_vol
+                FROM candles_1h
+                WHERE item_id = ? AND ts >= ? AND ts <= ? AND avg_high IS NOT NULL
+                """,
+                (iid, snap_ts + 3600, snap_ts + 4 * 3600),
+            ) as ccur:
+                crows = await ccur.fetchall()
+            if not crows:
+                if now - snap_ts > 48 * 3600:
+                    updates_4h.append((None, None, None, now, int(r["id"])))
+                continue
+            highs = [int(c["avg_high"]) for c in crows]
+            tot_hvol = sum(int(c["high_vol"] or 0) for c in crows)
+            realized_sell = int(round(float(np.percentile(highs, 75)) * 0.998)) if tot_hvol >= 2 else entry
+            tax = compute_ge_tax(realized_sell, is_exempt=exempt)
+            roi_pct = max(-25.0, min(40.0, (realized_sell - entry - tax) / float(entry) * 100.0))
+            won = 1 if roi_pct >= 0.5 else 0
+            updates_4h.append((realized_sell, round(roi_pct, 2), won, now, int(r["id"])))
+            graded_4h += 1
+
+        if updates_4h:
+            async with self.db.write_lock:
+                await self.db.conn.executemany(
+                    """
+                    UPDATE ml_prediction_log
+                    SET actual_4h_high = ?, actual_4h_roi_pct = ?, won_4h = ?, graded_4h_at = ?
+                    WHERE id = ?
+                    """,
+                    updates_4h,
+                )
+                await self.db.conn.commit()
+
+        # 2. Grade 12h horizon (>= 12.5h matured)
+        cutoff_12h = now - int(12.5 * 3600)
+        async with self.db.conn.execute(
+            """
+            SELECT id, snapshot_ts, item_id, entry_low, is_tax_exempt
+            FROM ml_prediction_log
+            WHERE graded_12h_at IS NULL AND snapshot_ts <= ?
+            ORDER BY snapshot_ts ASC
+            LIMIT 400
+            """,
+            (cutoff_12h,),
+        ) as cur:
+            due_12h = await cur.fetchall()
+
+        updates_12h: list[tuple[Any, ...]] = []
+        for r in due_12h:
+            snap_ts = int(r["snapshot_ts"])
+            iid = int(r["item_id"])
+            entry = max(1, int(r["entry_low"]))
+            exempt = bool(r["is_tax_exempt"])
+            async with self.db.conn.execute(
+                """
+                SELECT avg_high, high_vol
+                FROM candles_1h
+                WHERE item_id = ? AND ts >= ? AND ts <= ? AND avg_high IS NOT NULL
+                """,
+                (iid, snap_ts + 2 * 3600, snap_ts + 12 * 3600),
+            ) as ccur:
+                crows = await ccur.fetchall()
+            if not crows:
+                if now - snap_ts > 48 * 3600:
+                    updates_12h.append((None, None, None, now, int(r["id"])))
+                continue
+            highs = [int(c["avg_high"]) for c in crows]
+            tot_hvol = sum(int(c["high_vol"] or 0) for c in crows)
+            realized_sell = int(round(float(np.percentile(highs, 75)) * 0.998)) if tot_hvol >= 4 else entry
+            tax = compute_ge_tax(realized_sell, is_exempt=exempt)
+            roi_pct = max(-25.0, min(50.0, (realized_sell - entry - tax) / float(entry) * 100.0))
+            won = 1 if roi_pct >= 1.2 else 0
+            updates_12h.append((realized_sell, round(roi_pct, 2), won, now, int(r["id"])))
+            graded_12h += 1
+
+        if updates_12h:
+            async with self.db.write_lock:
+                await self.db.conn.executemany(
+                    """
+                    UPDATE ml_prediction_log
+                    SET actual_12h_high = ?, actual_12h_roi_pct = ?, won_12h = ?, graded_12h_at = ?
+                    WHERE id = ?
+                    """,
+                    updates_12h,
+                )
+                await self.db.conn.commit()
+
+        return {"graded_4h": graded_4h, "graded_12h": graded_12h}
+
+    async def get_ml_live_accuracy(self, days: int = 14) -> dict[str, Any]:
+        """Aggregate live out-of-sample ML hit rates and recent graded predictions."""
+        since_ts = int(time.time()) - days * 86400
+        async with self.db.conn.execute(
+            "SELECT COUNT(*), MIN(snapshot_ts), MAX(snapshot_ts) FROM ml_prediction_log WHERE snapshot_ts >= ?",
+            (since_ts,),
+        ) as cur:
+            tot_row = await cur.fetchone()
+        total_logged = int(tot_row[0] or 0)
+        first_ts = int(tot_row[1]) if tot_row and tot_row[1] is not None else None
+        last_ts = int(tot_row[2]) if tot_row and tot_row[2] is not None else None
+
+        async with self.db.conn.execute(
+            """
+            SELECT
+                COUNT(*) AS cnt,
+                AVG(won_4h) AS win_rate,
+                AVG(actual_4h_roi_pct) AS avg_roi,
+                SUM(CASE WHEN prob_4h_pct >= 60 THEN 1 ELSE 0 END) AS hi_cnt,
+                AVG(CASE WHEN prob_4h_pct >= 60 THEN won_4h END) AS hi_win_rate,
+                AVG(CASE WHEN prob_4h_pct >= 60 THEN actual_4h_roi_pct END) AS hi_avg_roi
+            FROM ml_prediction_log
+            WHERE snapshot_ts >= ? AND won_4h IS NOT NULL
+            """,
+            (since_ts,),
+        ) as cur:
+            r4 = await cur.fetchone()
+
+        async with self.db.conn.execute(
+            """
+            SELECT
+                COUNT(*) AS cnt,
+                AVG(won_12h) AS win_rate,
+                AVG(actual_12h_roi_pct) AS avg_roi,
+                SUM(CASE WHEN prob_12h_pct >= 60 THEN 1 ELSE 0 END) AS hi_cnt,
+                AVG(CASE WHEN prob_12h_pct >= 60 THEN won_12h END) AS hi_win_rate,
+                AVG(CASE WHEN prob_12h_pct >= 60 THEN actual_12h_roi_pct END) AS hi_avg_roi
+            FROM ml_prediction_log
+            WHERE snapshot_ts >= ? AND won_12h IS NOT NULL
+            """,
+            (since_ts,),
+        ) as cur:
+            r12 = await cur.fetchone()
+
+        async with self.db.conn.execute(
+            """
+            SELECT
+                snapshot_ts, item_id, item_name, entry_low,
+                prob_4h_pct, pred_4h_roi_pct, actual_4h_high, actual_4h_roi_pct, won_4h,
+                prob_12h_pct, pred_12h_roi_pct, actual_12h_high, actual_12h_roi_pct, won_12h
+            FROM ml_prediction_log
+            WHERE snapshot_ts >= ? AND (won_4h IS NOT NULL OR won_12h IS NOT NULL)
+            ORDER BY COALESCE(graded_12h_at, graded_4h_at) DESC, prob_12h_pct DESC
+            LIMIT 12
+            """,
+            (since_ts,),
+        ) as cur:
+            recent_rows = await cur.fetchall()
+
+        return {
+            "window_days": days,
+            "total_logged": total_logged,
+            "first_snapshot_ts": first_ts,
+            "last_snapshot_ts": last_ts,
+            "horizon_4h": {
+                "graded_count": int(r4["cnt"] or 0),
+                "win_rate_pct": round(float(r4["win_rate"] or 0.0) * 100.0, 1) if r4["cnt"] else None,
+                "avg_realized_roi_pct": round(float(r4["avg_roi"] or 0.0), 2) if r4["cnt"] else None,
+                "high_conf_count": int(r4["hi_cnt"] or 0),
+                "high_conf_win_rate_pct": round(float(r4["hi_win_rate"] or 0.0) * 100.0, 1) if r4["hi_cnt"] else None,
+                "high_conf_avg_roi_pct": round(float(r4["hi_avg_roi"] or 0.0), 2) if r4["hi_cnt"] else None,
+            },
+            "horizon_12h": {
+                "graded_count": int(r12["cnt"] or 0),
+                "win_rate_pct": round(float(r12["win_rate"] or 0.0) * 100.0, 1) if r12["cnt"] else None,
+                "avg_realized_roi_pct": round(float(r12["avg_roi"] or 0.0), 2) if r12["cnt"] else None,
+                "high_conf_count": int(r12["hi_cnt"] or 0),
+                "high_conf_win_rate_pct": round(float(r12["hi_win_rate"] or 0.0) * 100.0, 1) if r12["hi_cnt"] else None,
+                "high_conf_avg_roi_pct": round(float(r12["hi_avg_roi"] or 0.0), 2) if r12["hi_cnt"] else None,
+            },
+            "recent": [
+                {
+                    "snapshot_ts": int(x["snapshot_ts"]),
+                    "item_id": int(x["item_id"]),
+                    "item_name": str(x["item_name"]),
+                    "entry_low": int(x["entry_low"]),
+                    "prob_4h_pct": float(x["prob_4h_pct"]),
+                    "pred_4h_roi_pct": float(x["pred_4h_roi_pct"]),
+                    "actual_4h_high": int(x["actual_4h_high"]) if x["actual_4h_high"] is not None else None,
+                    "actual_4h_roi_pct": float(x["actual_4h_roi_pct"]) if x["actual_4h_roi_pct"] is not None else None,
+                    "won_4h": bool(x["won_4h"]) if x["won_4h"] is not None else None,
+                    "prob_12h_pct": float(x["prob_12h_pct"]),
+                    "pred_12h_roi_pct": float(x["pred_12h_roi_pct"]),
+                    "actual_12h_high": int(x["actual_12h_high"]) if x["actual_12h_high"] is not None else None,
+                    "actual_12h_roi_pct": float(x["actual_12h_roi_pct"]) if x["actual_12h_roi_pct"] is not None else None,
+                    "won_12h": bool(x["won_12h"]) if x["won_12h"] is not None else None,
+                }
+                for x in recent_rows
+            ],
+        }

@@ -366,6 +366,163 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
             </div>
           </div>
 
+          {/* Live Out-of-Sample Accuracy Tracker (Realized GE Outcomes) */}
+          {status?.live_accuracy && (
+            <div className="rounded-2xl border border-cyan-500/20 bg-[#0b0e14] p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
+                    <span className="h-2 w-2 rounded-full bg-cyan-400 animate-pulse" />
+                    Live Out-of-Sample Accuracy ({status.live_accuracy.window_days}d Rolling)
+                  </h3>
+                  <p className="mt-0.5 text-[11px] text-zinc-400">
+                    Hourly snapshots of live ML predictions automatically graded 4h &amp; 12h later against actual realized post-2%-tax GE prices.
+                  </p>
+                </div>
+                <span className="rounded-lg border border-white/[0.08] bg-[#060609] px-2.5 py-1 text-[11px] font-mono-num text-zinc-300">
+                  {status.live_accuracy.total_logged.toLocaleString()} live snapshots logged
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                {/* 4h Live Grading */}
+                <div className="rounded-xl border border-white/[0.07] bg-[#060609] p-3.5">
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    <span>4h Horizon — Realized Live</span>
+                    <span className="font-mono-num text-zinc-500">
+                      {status.live_accuracy.horizon_4h.graded_count} graded
+                    </span>
+                  </div>
+                  {status.live_accuracy.horizon_4h.graded_count === 0 ? (
+                    <div className="mt-2 text-xs text-zinc-500">
+                      Collecting first live snapshots — first 4h grades appear automatically 4.5 hours after logging.
+                    </div>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-2 gap-3 text-xs font-mono-num">
+                      <div>
+                        <div className="font-sans text-[10px] text-zinc-500">All Graded Picks</div>
+                        <div className="text-base font-bold text-zinc-100">
+                          {status.live_accuracy.horizon_4h.win_rate_pct?.toFixed(1)}% win
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          {(status.live_accuracy.horizon_4h.avg_realized_roi_pct ?? 0) >= 0 ? '+' : ''}
+                          {status.live_accuracy.horizon_4h.avg_realized_roi_pct?.toFixed(2)}% avg ROI
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-[10px] text-cyan-300">High-Conviction (≥60%)</div>
+                        <div className="text-base font-bold text-emerald-400">
+                          {status.live_accuracy.horizon_4h.high_conf_win_rate_pct !== null
+                            ? `${status.live_accuracy.horizon_4h.high_conf_win_rate_pct.toFixed(1)}% win`
+                            : '—'}
+                        </div>
+                        <div className="text-[11px] text-emerald-300/80">
+                          {status.live_accuracy.horizon_4h.high_conf_avg_roi_pct !== null
+                            ? `${status.live_accuracy.horizon_4h.high_conf_avg_roi_pct >= 0 ? '+' : ''}${status.live_accuracy.horizon_4h.high_conf_avg_roi_pct.toFixed(2)}% (${status.live_accuracy.horizon_4h.high_conf_count} picks)`
+                            : 'Waiting for ≥60% picks'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* 12h Live Grading */}
+                <div className="rounded-xl border border-white/[0.07] bg-[#060609] p-3.5">
+                  <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    <span>12h Horizon — Realized Live</span>
+                    <span className="font-mono-num text-zinc-500">
+                      {status.live_accuracy.horizon_12h.graded_count} graded
+                    </span>
+                  </div>
+                  {status.live_accuracy.horizon_12h.graded_count === 0 ? (
+                    <div className="mt-2 text-xs text-zinc-500">
+                      Collecting first live snapshots — first 12h grades appear automatically 12.5 hours after logging.
+                    </div>
+                  ) : (
+                    <div className="mt-2 grid grid-cols-2 gap-3 text-xs font-mono-num">
+                      <div>
+                        <div className="font-sans text-[10px] text-zinc-500">All Graded Picks</div>
+                        <div className="text-base font-bold text-zinc-100">
+                          {status.live_accuracy.horizon_12h.win_rate_pct?.toFixed(1)}% win
+                        </div>
+                        <div className="text-[11px] text-zinc-400">
+                          {(status.live_accuracy.horizon_12h.avg_realized_roi_pct ?? 0) >= 0 ? '+' : ''}
+                          {status.live_accuracy.horizon_12h.avg_realized_roi_pct?.toFixed(2)}% avg ROI
+                        </div>
+                      </div>
+                      <div>
+                        <div className="font-sans text-[10px] text-cyan-300">High-Conviction (≥60%)</div>
+                        <div className="text-base font-bold text-emerald-400">
+                          {status.live_accuracy.horizon_12h.high_conf_win_rate_pct !== null
+                            ? `${status.live_accuracy.horizon_12h.high_conf_win_rate_pct.toFixed(1)}% win`
+                            : '—'}
+                        </div>
+                        <div className="text-[11px] text-emerald-300/80">
+                          {status.live_accuracy.horizon_12h.high_conf_avg_roi_pct !== null
+                            ? `${status.live_accuracy.horizon_12h.high_conf_avg_roi_pct >= 0 ? '+' : ''}${status.live_accuracy.horizon_12h.high_conf_avg_roi_pct.toFixed(2)}% (${status.live_accuracy.horizon_12h.high_conf_count} picks)`
+                            : 'Waiting for ≥60% picks'}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {status.live_accuracy.recent.length > 0 && (
+                <div className="overflow-x-auto rounded-xl border border-white/[0.06] bg-[#060609]">
+                  <table className="w-full text-left text-[11px] font-mono-num">
+                    <thead className="border-b border-white/[0.06] font-sans text-[10px] uppercase tracking-wider text-zinc-500">
+                      <tr>
+                        <th className="px-3 py-2">Item</th>
+                        <th className="px-3 py-2 text-right">Entry Bid</th>
+                        <th className="px-3 py-2 text-right">Pred 4h</th>
+                        <th className="px-3 py-2 text-right">Actual 4h</th>
+                        <th className="px-3 py-2 text-right">Pred 12h</th>
+                        <th className="px-3 py-2 text-right">Actual 12h</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/[0.04] text-zinc-300">
+                      {status.live_accuracy.recent.map((r, idx) => (
+                        <tr key={`${r.snapshot_ts}-${r.item_id}-${idx}`}>
+                          <td className="px-3 py-1.5 font-sans font-semibold text-zinc-100">{r.item_name}</td>
+                          <td className="px-3 py-1.5 text-right">{formatGp(r.entry_low)}</td>
+                          <td className="px-3 py-1.5 text-right text-cyan-300">
+                            {r.prob_4h_pct.toFixed(0)}% ({r.pred_4h_roi_pct >= 0 ? '+' : ''}
+                            {r.pred_4h_roi_pct.toFixed(1)}%)
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            {r.actual_4h_roi_pct !== null ? (
+                              <span className={r.won_4h ? 'font-bold text-emerald-400' : 'text-rose-400'}>
+                                {r.actual_4h_roi_pct >= 0 ? '+' : ''}
+                                {r.actual_4h_roi_pct.toFixed(2)}%
+                              </span>
+                            ) : (
+                              <span className="text-zinc-600">Pending</span>
+                            )}
+                          </td>
+                          <td className="px-3 py-1.5 text-right text-cyan-300">
+                            {r.prob_12h_pct.toFixed(0)}% ({r.pred_12h_roi_pct >= 0 ? '+' : ''}
+                            {r.pred_12h_roi_pct.toFixed(1)}%)
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            {r.actual_12h_roi_pct !== null ? (
+                              <span className={r.won_12h ? 'font-bold text-emerald-400' : 'text-rose-400'}>
+                                {r.actual_12h_roi_pct >= 0 ? '+' : ''}
+                                {r.actual_12h_roi_pct.toFixed(2)}%
+                              </span>
+                            ) : (
+                              <span className="text-zinc-600">Pending</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Equity Curve */}
           {report?.equity_curve && (
             <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-3">

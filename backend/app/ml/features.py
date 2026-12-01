@@ -16,6 +16,7 @@ from app.engine.tax import GE_MEGA_RARE_CAP_THRESHOLD, GE_TAX_CAP, GE_TAX_MIN_PR
 FEATURE_NAMES: list[str] = [
     "spread_pct",
     "net_margin_pct",
+    "spread_compression_ratio",
     "log_price",
     "log_vol_1h",
     "log_vol_24h",
@@ -29,10 +30,13 @@ FEATURE_NAMES: list[str] = [
     "ret_4h_pct",
     "ret_12h_pct",
     "ret_24h_pct",
+    "vol_weighted_mom_accel",
     "zscore_24h",
     "zscore_7d",
     "volatility_24h_pct",
+    "pos_in_48h_band",
     "pos_in_7d_band",
+    "alch_floor_proximity",
     "hour_sin",
     "hour_cos",
     "dow_sin",
@@ -84,13 +88,21 @@ def build_training_dataset(
     conn.row_factory = sqlite3.Row
     try:
         items_meta: dict[int, dict[str, Any]] = {}
-        for r in conn.execute("SELECT id, name, buy_limit, is_tax_exempt, members FROM items"):
+        for r in conn.execute("SELECT id, name, buy_limit, highalch, is_tax_exempt, members FROM items"):
             items_meta[int(r["id"])] = {
                 "name": str(r["name"]),
                 "buy_limit": int(r["buy_limit"] or 0),
+                "highalch": int(r["highalch"] or 0),
                 "is_tax_exempt": bool(r["is_tax_exempt"]),
                 "members": bool(r["members"]),
             }
+        # Lookup recent Nature rune (id=561) median price for alch-floor proximity
+        nat_row = conn.execute(
+            "SELECT avg_high, avg_low FROM candles_1h WHERE item_id = 561 ORDER BY ts DESC LIMIT 1"
+        ).fetchone()
+        nat_price = 100.0
+        if nat_row and (nat_row["avg_high"] or nat_row["avg_low"]):
+            nat_price = float(nat_row["avg_high"] or nat_row["avg_low"])
 
         max_ts_row = conn.execute("SELECT MAX(ts) AS mx FROM candles_1h").fetchone()
         if not max_ts_row or max_ts_row["mx"] is None:
@@ -162,6 +174,8 @@ def build_training_dataset(
             # Strictly causal features at index t (uses <= t only)
             spread_pct = np.clip((h_valid - l_valid) / np.maximum(l_valid, 1.0) * 100.0, -10.0, 40.0)
             net_margin_pct = np.clip((h_valid - l_valid - tax_now) / np.maximum(l_valid, 1.0) * 100.0, -10.0, 40.0)
+            spread_mean_24h, _ = _rolling_mean_std(np.maximum(spread_pct, 0.0), 24)
+            spread_compression = np.clip(spread_pct / np.maximum(spread_mean_24h, 0.15), 0.0, 6.0)
             limit_gp_cap = eff_limit * mid
             vol_to_limit = np.clip(vol_1h / max(eff_limit, 1.0), 0.0, 50.0)
 
@@ -184,17 +198,27 @@ def build_training_dataset(
             ret_4h = _lag_ret(4)
             ret_12h = _lag_ret(12)
             ret_24h = _lag_ret(24)
+            vol_weighted_mom_accel = np.clip((ret_1h - ret_4h * 0.25) * np.log1p(vol_surge), -30.0, 30.0)
 
             mean_24h, std_24h = _rolling_mean_std(mid, 24)
+            mean_48h, std_48h = _rolling_mean_std(mid, 48)
             mean_7d, std_7d = _rolling_mean_std(mid, 168)
             zscore_24h = np.clip((mid - mean_24h) / np.maximum(std_24h, 1.0), -6.0, 6.0)
             zscore_7d = np.clip((mid - mean_7d) / np.maximum(std_7d, 1.0), -6.0, 6.0)
             volatility_24h_pct = np.clip(std_24h / np.maximum(mean_24h, 1.0) * 100.0, 0.0, 50.0)
 
-            # Fast rolling 7d band position proxy (mean ± 0.674 * std approximates p25..p75 in O(n)!)
+            # Fast rolling 48h & 7d band position proxies (mean ± 0.674 * std approximates p25..p75 in O(n))
+            p25_48_proxy = mean_48h - 0.674 * std_48h
+            p75_48_proxy = mean_48h + 0.674 * std_48h
+            pos_48h = np.clip((mid - p25_48_proxy) / np.maximum(p75_48_proxy - p25_48_proxy, 1.0), -2.5, 3.5)
+
             p25_proxy = mean_7d - 0.674 * std_7d
             p75_proxy = mean_7d + 0.674 * std_7d
             pos_7d = np.clip((mid - p25_proxy) / np.maximum(p75_proxy - p25_proxy, 1.0), -2.5, 3.5)
+
+            highalch = float(meta["highalch"] or 0)
+            net_alch_val = max(0.0, highalch - nat_price) if highalch > 0 else 0.0
+            alch_floor_prox = np.clip(net_alch_val / np.maximum(mid, 1.0), 0.0, 1.5)
 
             hours = (ts_arr // 3600) % 24
             dows = ((ts_arr // 86400) + 3) % 7  # 1970-01-01 was Thursday (3)
@@ -256,6 +280,7 @@ def build_training_dataset(
                 [
                     spread_pct[idx_range],
                     net_margin_pct[idx_range],
+                    spread_compression[idx_range],
                     np.log1p(mid[idx_range]),
                     np.log1p(vol_1h[idx_range]),
                     np.log1p(vol_24h[idx_range]),
@@ -269,10 +294,13 @@ def build_training_dataset(
                     ret_4h[idx_range],
                     ret_12h[idx_range],
                     ret_24h[idx_range],
+                    vol_weighted_mom_accel[idx_range],
                     zscore_24h[idx_range],
                     zscore_7d[idx_range],
                     volatility_24h_pct[idx_range],
+                    pos_48h[idx_range],
                     pos_7d[idx_range],
+                    alch_floor_prox[idx_range],
                     np.sin(hour_rad[idx_range]),
                     np.cos(hour_rad[idx_range]),
                     np.sin(dow_rad[idx_range]),
@@ -339,13 +367,14 @@ def build_training_dataset(
 
 
 def extract_live_features(state: Any) -> tuple[list[int], np.ndarray]:
-    """Compute exact 21-column live feature matrix across active items in <15ms."""
+    """Compute exact 27-column live feature matrix across active items in <20ms."""
     now = int(time.time())
     dt_now = datetime.fromtimestamp(now, tz=timezone.utc)
     hour_rad = 2.0 * math.pi * dt_now.hour / 24.0
     dow_rad = 2.0 * math.pi * dt_now.weekday() / 7.0
     h_sin, h_cos = math.sin(hour_rad), math.cos(hour_rad)
     d_sin, d_cos = math.sin(dow_rad), math.cos(dow_rad)
+    nat_price = float(getattr(state, "nature_rune_price", 100) or 100)
 
     item_ids: list[int] = []
     rows: list[list[float]] = []
@@ -361,18 +390,22 @@ def extract_live_features(state: Any) -> tuple[list[int], np.ndarray]:
         net_margin_pct = max(-10.0, min(40.0, (m.high - m.low - m.tax) / max(m.low, 1) * 100.0))
         vol_surge = max(0.0, min(20.0, m.vol_1h / max(m.vol_24h / 24.0, 1.0)))
 
-        # Compute 4h and 12h lagged returns from in-memory 1h candles
+        # Compute 4h/12h lagged returns + 24h rolling mean spread from in-memory 1h candles
         c1 = state.candles_1h.get(item_id)
         ret_4h = m.price_change_1h_pct
         ret_12h = m.price_change_24h_pct * 0.5
+        spread_samples: list[float] = []
         if c1:
             t4 = now - 4 * 3600
             t12 = now - 12 * 3600
+            t24 = now - 24 * 3600
             p4 = None
             p12 = None
             best4 = 999999
             best12 = 999999
             for ts, (ah, al, _, _) in c1.items():
+                if ts >= t24 and ah and al and al > 0:
+                    spread_samples.append(max(0.0, min(40.0, (ah - al) / al * 100.0)))
                 p = ah if (ah and not al) else (al if (al and not ah) else ((ah + al) / 2.0 if (ah and al) else None))
                 if not p or p <= 0:
                     continue
@@ -389,10 +422,24 @@ def extract_live_features(state: Any) -> tuple[list[int], np.ndarray]:
             if p12 and p12 > 0:
                 ret_12h = max(-50.0, min(100.0, (mid - p12) / p12 * 100.0))
 
+        mean_spread_24h = (sum(spread_samples) / len(spread_samples)) if spread_samples else max(spread_pct, 0.15)
+        spread_compression = max(0.0, min(6.0, spread_pct / max(mean_spread_24h, 0.15)))
+
+        ret_1h = max(-50.0, min(100.0, float(m.price_change_1h_pct)))
+        vol_weighted_mom_accel = max(-30.0, min(30.0, (ret_1h - ret_4h * 0.25) * math.log1p(vol_surge)))
+
+        if m.p25_48h and m.p75_48h and m.p75_48h > m.p25_48h:
+            pos_48h = max(-2.5, min(3.5, (mid - m.p25_48h) / (m.p75_48h - m.p25_48h)))
+        else:
+            pos_48h = 0.5
+
         if m.p25_7d and m.p75_7d and m.p75_7d > m.p25_7d:
             pos_7d = max(-2.5, min(3.5, (mid - m.p25_7d) / (m.p75_7d - m.p25_7d)))
         else:
             pos_7d = 0.5
+
+        net_alch_val = max(0.0, float(m.highalch) - nat_price) if m.highalch and m.highalch > 0 else 0.0
+        alch_floor_prox = max(0.0, min(1.5, net_alch_val / max(mid, 1.0)))
 
         eff_limit = float(m.buy_limit if m.buy_limit > 0 else 5_000)
         limit_gp_cap = eff_limit * mid
@@ -403,6 +450,7 @@ def extract_live_features(state: Any) -> tuple[list[int], np.ndarray]:
             [
                 spread_pct,
                 net_margin_pct,
+                spread_compression,
                 math.log1p(mid),
                 math.log1p(max(0, m.vol_1h)),
                 math.log1p(max(0, m.vol_24h)),
@@ -412,14 +460,17 @@ def extract_live_features(state: Any) -> tuple[list[int], np.ndarray]:
                 float(m.ofi_1h),
                 float(m.ofi_24h),
                 vol_surge,
-                max(-50.0, min(100.0, float(m.price_change_1h_pct))),
+                ret_1h,
                 ret_4h,
                 ret_12h,
                 max(-50.0, min(100.0, float(m.price_change_24h_pct))),
+                vol_weighted_mom_accel,
                 max(-6.0, min(6.0, float(m.zscore_24h))),
                 max(-6.0, min(6.0, float(m.zscore_7d))),
                 max(0.0, min(50.0, float(m.volatility_24h_pct))),
+                pos_48h,
                 pos_7d,
+                alch_floor_prox,
                 h_sin,
                 h_cos,
                 d_sin,

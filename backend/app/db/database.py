@@ -149,6 +149,34 @@ CREATE TABLE IF NOT EXISTS watchlist (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS ml_prediction_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    snapshot_ts INTEGER NOT NULL,
+    item_id INTEGER NOT NULL,
+    item_name TEXT NOT NULL,
+    entry_low INTEGER NOT NULL,
+    entry_high INTEGER NOT NULL,
+    is_tax_exempt INTEGER NOT NULL DEFAULT 0,
+    prob_4h_pct REAL NOT NULL,
+    prob_12h_pct REAL NOT NULL,
+    pred_4h_roi_pct REAL NOT NULL,
+    pred_12h_roi_pct REAL NOT NULL,
+    target_4h_price INTEGER,
+    target_12h_price INTEGER,
+    actual_4h_high INTEGER,
+    actual_4h_roi_pct REAL,
+    won_4h INTEGER,
+    graded_4h_at INTEGER,
+    actual_12h_high INTEGER,
+    actual_12h_roi_pct REAL,
+    won_12h INTEGER,
+    graded_12h_at INTEGER,
+    UNIQUE(snapshot_ts, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_ml_log_ts ON ml_prediction_log(snapshot_ts DESC);
+CREATE INDEX IF NOT EXISTS idx_ml_log_ungraded_4h ON ml_prediction_log(graded_4h_at, snapshot_ts);
+CREATE INDEX IF NOT EXISTS idx_ml_log_ungraded_12h ON ml_prediction_log(graded_12h_at, snapshot_ts);
 """
 
 
@@ -208,11 +236,13 @@ class Database:
             cur1 = await self.conn.execute("DELETE FROM candles_5m WHERE ts < ?", (cutoff_5m,))
             cur2 = await self.conn.execute("DELETE FROM candles_1h WHERE ts < ?", (cutoff_1h,))
             cur3 = await self.conn.execute("DELETE FROM alert_log WHERE created_at < ?", (cutoff_alerts,))
+            cur4 = await self.conn.execute("DELETE FROM ml_prediction_log WHERE snapshot_ts < ?", (cutoff_alerts,))
             await self.conn.commit()
             deleted = {
                 "candles_5m": cur1.rowcount or 0,
                 "candles_1h": cur2.rowcount or 0,
                 "alert_log": cur3.rowcount or 0,
+                "ml_prediction_log": cur4.rowcount or 0,
             }
         if any(deleted.values()):
             logger.info("Pruned expired rows: %s", deleted)

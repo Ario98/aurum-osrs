@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { BadgePill, STRATEGY_META } from '../components/BadgePill';
 import { InfoTooltip } from '../components/InfoTooltip';
+import { MarketPulseStrip } from '../components/MarketPulseStrip';
 import { MLSignalBadge } from '../components/MLSignalBadge';
 import { TradeCallCard } from '../components/TradeCallCard';
 import { VolumeIndicator } from '../components/VolumeIndicator';
@@ -33,6 +34,8 @@ const MODE_OPTIONS: { key: StrategyMode; label: string; desc: string }[] = [
 
 interface Props {
   cashStack: number;
+  members: boolean;
+  tickVersion: number;
   mode: StrategyMode;
   onChangeMode: (m: StrategyMode) => void;
   mlBoost: boolean;
@@ -48,6 +51,8 @@ interface Props {
 
 export function CommandCenter({
   cashStack,
+  members,
+  tickVersion,
   mode,
   onChangeMode,
   mlBoost,
@@ -89,6 +94,15 @@ export function CommandCenter({
           </p>
         </div>
       </div>
+
+      {/* Live Market Pulse: Volume Spikes, Fresh Dumps & Buying Surges */}
+      <MarketPulseStrip
+        members={members}
+        tickVersion={tickVersion}
+        starredIds={starredIds}
+        onToggleWatch={onToggleWatch}
+        onOpenChart={onOpenChart}
+      />
 
       {/* Mode Pills + View Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-3">

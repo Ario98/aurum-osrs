@@ -3,6 +3,7 @@ import type {
   ArbitrageSummary,
   ChartPoint,
   ItemMetrics,
+  MarketPulseResponse,
   MarketStatus,
   MLStatusResponse,
   OvernightResponse,
@@ -50,6 +51,8 @@ export const api = {
 
   // Market
   marketStatus: () => request<MarketStatus>('/api/market/status'),
+  marketPulse: (members: boolean, limit = 6) =>
+    request<MarketPulseResponse>(`/api/market/pulse?members=${members}&limit=${limit}`),
   refreshMarket: () =>
     request<{ ok: boolean; fetched: boolean; timestamp: number; recompute_ms: number; items_count: number }>(
       '/api/market/refresh',

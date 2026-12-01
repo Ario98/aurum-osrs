@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { createChart, ColorType, LineStyle, LineType } from 'lightweight-charts';
+import { createChart, ColorType, LineStyle, LineType, type ISeriesApi } from 'lightweight-charts';
 import {
   Activity,
   AlertTriangle,
@@ -10,11 +10,13 @@ import {
   Flame,
   Info,
   RefreshCw,
+  Ruler,
   ShieldCheck,
   Sparkles,
   Star,
   TrendingDown,
   TrendingUp,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { InfoTooltip } from '../components/InfoTooltip';
@@ -60,6 +62,45 @@ const NEXT_DEEPER_WINDOW: Partial<Record<ChartWindow, { next: ChartWindow; notic
   '30d': { next: '90d', notice: 'Continued into 6h history' },
   '90d': { next: '1y', notice: 'Continued into 1Y history' },
 };
+
+const WINDOW_STEP: Record<ChartWindow, '5m' | '1h' | '6h' | '24h'> = {
+  live: '5m',
+  '24h': '5m',
+  '7d': '1h',
+  '30d': '1h',
+  '90d': '6h',
+  '1y': '24h',
+};
+
+interface MeasurePoint {
+  ts: number;
+  price: number;
+}
+
+function calcGeTax(sellPrice: number, isTaxExempt: boolean): number {
+  if (isTaxExempt || sellPrice < 50) return 0;
+  if (sellPrice >= 250_000_000) return 5_000_000;
+  return Math.floor(sellPrice * 0.02);
+}
+
+function calcBreakevenAsk(buyPrice: number, isTaxExempt: boolean): number {
+  if (isTaxExempt || buyPrice < 50) return buyPrice;
+  if (buyPrice >= 245_000_000) return buyPrice + 5_000_000;
+  return Math.ceil(buyPrice / 0.98);
+}
+
+function formatDurationSpan(sec: number): string {
+  const s = Math.abs(Math.round(sec));
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`;
+  if (s < 86400) {
+    const h = Math.floor(s / 3600);
+    const m = Math.round((s % 3600) / 60);
+    return m > 0 ? `${h}h ${m}m` : `${h}h`;
+  }
+  const d = Math.floor(s / 86400);
+  const h = Math.round((s % 86400) / 3600);
+  return h > 0 ? `${d}d ${h}h` : `${d}d`;
+}
 
 function formatAxisGp(val: number): string {
   const abs = Math.abs(val);
@@ -136,7 +177,11 @@ export function ItemDetail({
   // Chart overlays & continuous history state
   const [showAiForecast, setShowAiForecast] = useState(true);
   const [showVwapLines, setShowVwapLines] = useState(true);
+  const [showTaxBreakeven, setShowTaxBreakeven] = useState(true);
   const [trimOutliers, setTrimOutliers] = useState(true);
+  const [measureMode, setMeasureMode] = useState(false);
+  const [measureA, setMeasureA] = useState<MeasurePoint | null>(null);
+  const [measureB, setMeasureB] = useState<MeasurePoint | null>(null);
   const [hoverPoint, setHoverPoint] = useState<ChartPoint | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [isScrolledBack, setIsScrolledBack] = useState(false);
@@ -150,6 +195,19 @@ export function ItemDetail({
   const lastAutoExtendRef = useRef<number>(0);
   const resetViewFnRef = useRef<(() => void) | null>(null);
   const silentRefreshRef = useRef<boolean>(false);
+  const forceFetchRef = useRef<boolean>(false);
+  const chartCacheRef = useRef<Map<string, { fetchedAt: number; points: ChartPoint[] }>>(new Map());
+  const highSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
+  const lowSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
+  const lastCandleTsRef = useRef<number>(0);
+  const measureModeRef = useRef<boolean>(false);
+  const measureARef = useRef<MeasurePoint | null>(null);
+  const measureBRef = useRef<MeasurePoint | null>(null);
+  const preserveLogicalRangeRef = useRef<{ from: number; to: number } | null>(null);
+
+  measureModeRef.current = measureMode;
+  measureARef.current = measureA;
+  measureBRef.current = measureB;
 
   const copyGp = (key: string, val: number | null | undefined) => {
     if (!val || val <= 0) return;
@@ -158,17 +216,17 @@ export function ItemDetail({
     window.setTimeout(() => setCopiedKey(null), 1150);
   };
 
-  // Escape navigates back when not typing
+  // Live browser tab title while viewing an item
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-      onBack();
+    if (item) {
+      const bidStr = formatGp(item.low, true);
+      const askStr = formatGp(item.high, true);
+      document.title = `${bidStr} / ${askStr} · ${item.name} — Aurum`;
+    }
+    return () => {
+      document.title = 'Aurum — OSRS GE Terminal';
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onBack]);
+  }, [item?.name, item?.low, item?.high]);
 
   // Reset timeframe & scroll top when switching items
   useEffect(() => {
@@ -176,6 +234,9 @@ export function ItemDetail({
     preserveSpanSecRef.current = null;
     setIsScrolledBack(false);
     setHistoryNotice(null);
+    setMeasureMode(false);
+    setMeasureA(null);
+    setMeasureB(null);
     setChartWindow('24h');
     setItem(null);
     setLoadingItem(true);
@@ -187,6 +248,7 @@ export function ItemDetail({
     if (chartWindow !== 'live') return;
     const id = window.setInterval(() => {
       silentRefreshRef.current = true;
+      forceFetchRef.current = true;
       setChartReloadNonce((n) => n + 1);
     }, 60_000);
     return () => window.clearInterval(id);
@@ -208,15 +270,30 @@ export function ItemDetail({
     };
   }, [itemId, tickVersion]);
 
-  // Fetch continuous full-resolution chart candles
+  // Fetch continuous full-resolution chart candles with instant per-(item, step) cache
   useEffect(() => {
     let cancelled = false;
+    const step = WINDOW_STEP[chartWindow];
+    const cacheKey = `${itemId}:${step}`;
+    const ttlMs = step === '5m' ? 55_000 : 180_000;
     const isSilent = silentRefreshRef.current;
+    const isForced = forceFetchRef.current;
     silentRefreshRef.current = false;
+    forceFetchRef.current = false;
+
+    const cached = chartCacheRef.current.get(cacheKey);
+    if (!isForced && cached && Date.now() - cached.fetchedAt < ttlMs) {
+      setPoints(cached.points);
+      setHoverPoint(cached.points.length > 0 ? cached.points[cached.points.length - 1] : null);
+      setLoadingChart(false);
+      return;
+    }
+
     if (!isSilent) setLoadingChart(true);
     api
       .itemChart(itemId, chartWindow)
       .then((res) => {
+        chartCacheRef.current.set(cacheKey, { fetchedAt: Date.now(), points: res.points });
         if (!cancelled) {
           setPoints(res.points);
           setHoverPoint(res.points.length > 0 ? res.points[res.points.length - 1] : null);
@@ -229,6 +306,27 @@ export function ItemDetail({
       cancelled = true;
     };
   }, [itemId, chartWindow, chartReloadNonce]);
+
+  // Real-time 10-second live Bid/Ask tick update directly onto LIVE / 24H series without chart rebuild
+  useEffect(() => {
+    if (chartWindow !== 'live' && chartWindow !== '24h') return;
+    const lastTs = lastCandleTsRef.current;
+    if (!lastTs || !item) return;
+    if (item.high && item.high > 0 && highSeriesRef.current) {
+      try {
+        highSeriesRef.current.update({ time: lastTs as never, value: item.high });
+      } catch {
+        // ignore if series disposed
+      }
+    }
+    if (item.low && item.low > 0 && lowSeriesRef.current) {
+      try {
+        lowSeriesRef.current.update({ time: lastTs as never, value: item.low });
+      } catch {
+        // ignore if series disposed
+      }
+    }
+  }, [item?.high, item?.low, chartWindow]);
 
   // Full-Width Obsidian Quant Synchronized Two-Pane Chart
   useEffect(() => {
@@ -396,6 +494,9 @@ export function ItemDetail({
 
     highSeries.setData(highData);
     lowSeries.setData(lowData);
+    highSeriesRef.current = highSeries;
+    lowSeriesRef.current = lowSeries;
+    lastCandleTsRef.current = lastTs;
 
     // 3. True Forward AI Projection Cone (Now -> +4h -> +12h)
     if (useForwardCone && lastHigh > 0 && target12 > 0) {
@@ -497,6 +598,51 @@ export function ItemDetail({
           title: '7d VWAP',
         });
       }
+    }
+
+    // 5. Optional GE Tax Breakeven Line (minimum Ask above live Bid to clear 2% GE tax / 5M cap)
+    if (showTaxBreakeven && item && (item.suggested_buy || item.low)) {
+      const entryBid = item.suggested_buy || item.low || 0;
+      if (entryBid > 0) {
+        const breakeven = calcBreakevenAsk(entryBid, Boolean(item.is_tax_exempt));
+        const liveAsk = item.high || 0;
+        const clears = liveAsk > breakeven;
+        const label = item.is_tax_exempt
+          ? 'Breakeven (0% Tax)'
+          : item.is_mega_rare_capped
+            ? 'Tax Breakeven (5M Cap)'
+            : 'Tax Breakeven (2%)';
+        highSeries.createPriceLine({
+          price: breakeven,
+          color: clears ? 'rgba(52, 211, 153, 0.65)' : 'rgba(251, 113, 133, 0.72)',
+          lineWidth: 1,
+          lineStyle: LineStyle.SparseDotted,
+          axisLabelVisible: true,
+          title: label,
+        });
+      }
+    }
+
+    // 6. Active Measure Tool A -> B Price Lines
+    if (measureA) {
+      highSeries.createPriceLine({
+        price: measureA.price,
+        color: '#38bdf8',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: 'A · Entry',
+      });
+    }
+    if (measureB) {
+      highSeries.createPriceLine({
+        price: measureB.price,
+        color: '#fbbf24',
+        lineWidth: 1,
+        lineStyle: LineStyle.Dashed,
+        axisLabelVisible: true,
+        title: 'B · Exit',
+      });
     }
 
     // =========================================================================
@@ -644,7 +790,13 @@ export function ItemDetail({
       userReadyForExtend = true;
     }, 450);
 
-    if (preserveAnchorTsRef.current !== null && points.length > 2) {
+    if (preserveLogicalRangeRef.current !== null) {
+      const saved = preserveLogicalRangeRef.current;
+      preserveLogicalRangeRef.current = null;
+      priceChart.timeScale().setVisibleLogicalRange(saved);
+      volChart.timeScale().setVisibleLogicalRange(saved);
+      setIsScrolledBack(saved.to < rightEdge - 4);
+    } else if (preserveAnchorTsRef.current !== null && points.length > 2) {
       const anchorTs = preserveAnchorTsRef.current;
       const prevSpan = preserveSpanSecRef.current || WINDOW_SECONDS[chartWindow];
       preserveAnchorTsRef.current = null;
@@ -716,6 +868,34 @@ export function ItemDetail({
     priceChart.subscribeCrosshairMove(handleCrosshair);
     volChart.subscribeCrosshairMove(handleCrosshair);
 
+    // Click-to-Measure handler (Entry A -> Exit B) when Measure tool is enabled
+    priceChart.subscribeClick((param) => {
+      if (!measureModeRef.current || typeof param.time !== 'number') return;
+      const pt = pointByTs.get(param.time);
+      let price = pt
+        ? measureARef.current
+          ? pt.avgHighPrice ?? pt.avgLowPrice ?? 0
+          : pt.avgLowPrice ?? pt.avgHighPrice ?? 0
+        : 0;
+      if (param.point) {
+        const coordPrice = highSeries.coordinateToPrice(param.point.y);
+        if (typeof coordPrice === 'number' && Number.isFinite(coordPrice) && coordPrice > 0) {
+          price = Math.round(coordPrice);
+        }
+      }
+      if (price <= 0) return;
+      const curRange = priceChart.timeScale().getVisibleLogicalRange();
+      if (curRange) {
+        preserveLogicalRangeRef.current = { from: curRange.from, to: curRange.to };
+      }
+      if (!measureARef.current || measureBRef.current) {
+        setMeasureA({ ts: param.time, price });
+        setMeasureB(null);
+      } else {
+        setMeasureB({ ts: param.time, price });
+      }
+    });
+
     const resizeCharts = () => {
       const w = priceContainerRef.current?.clientWidth || 0;
       if (w > 0) {
@@ -729,6 +909,8 @@ export function ItemDetail({
 
     return () => {
       window.clearTimeout(readyTimer);
+      highSeriesRef.current = null;
+      lowSeriesRef.current = null;
       ro.disconnect();
       window.removeEventListener('resize', resizeCharts);
       priceChart.remove();
@@ -739,10 +921,15 @@ export function ItemDetail({
     lowerMode,
     showAiForecast,
     showVwapLines,
+    showTaxBreakeven,
     trimOutliers,
+    measureA,
+    measureB,
     chartWindow,
     item?.vwap_24h,
     item?.vwap_7d,
+    item?.suggested_buy,
+    item?.is_tax_exempt,
     item?.ml?.target_4h_price,
     item?.ml?.target_12h_price,
     item?.ml?.band_high_12h,
@@ -1042,6 +1229,42 @@ export function ItemDetail({
 
             <button
               type="button"
+              onClick={() => setShowTaxBreakeven((v) => !v)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                showTaxBreakeven
+                  ? 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200'
+                  : 'border-white/[0.08] bg-[#07070c] text-zinc-400 hover:text-zinc-200'
+              }`}
+              title="Plots the exact 2% GE tax breakeven price line above live Bid (accounts for 5M cap & exempt items)"
+            >
+              Tax Breakeven
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMeasureMode((m) => {
+                  const next = !m;
+                  if (!next) {
+                    setMeasureA(null);
+                    setMeasureB(null);
+                  }
+                  return next;
+                });
+              }}
+              className={`flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                measureMode
+                  ? 'border-sky-400/45 bg-sky-500/18 text-sky-200'
+                  : 'border-white/[0.08] bg-[#07070c] text-zinc-400 hover:text-zinc-200'
+              }`}
+              title="Click Entry (A) then Exit (B) on the chart to measure exact post-2%-tax profit & ROI"
+            >
+              <Ruler className="h-3 w-3" />
+              Measure
+            </button>
+
+            <button
+              type="button"
               onClick={() => setTrimOutliers((v) => !v)}
               className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
                 trimOutliers
@@ -1055,7 +1278,10 @@ export function ItemDetail({
 
             <button
               type="button"
-              onClick={() => setChartReloadNonce((n) => n + 1)}
+              onClick={() => {
+                forceFetchRef.current = true;
+                setChartReloadNonce((n) => n + 1);
+              }}
               className="rounded-lg border border-white/[0.08] bg-[#07070c] p-1.5 text-zinc-400 hover:text-white transition"
               title="Reload chart candles"
             >
@@ -1128,7 +1354,58 @@ export function ItemDetail({
                   </div>
                 </div>
               )}
-              <div ref={priceContainerRef} className="w-full" />
+
+              {/* Floating Tax-Adjusted Price Ruler HUD (when Measure Tool active) */}
+              {measureMode && (
+                <div className="absolute right-24 top-3 z-20 flex flex-wrap items-center gap-2 rounded-xl border border-sky-400/40 bg-[#071018]/92 px-3 py-1.5 text-[11px] backdrop-blur-md font-mono-num shadow-lg">
+                  <Ruler className="h-3.5 w-3.5 text-sky-400 shrink-0" />
+                  {!measureA ? (
+                    <span className="font-sans text-sky-200">Click Entry point (A) on chart</span>
+                  ) : !measureB ? (
+                    <span className="font-sans text-sky-200">
+                      A: <strong className="font-mono-num text-white">{formatGp(measureA.price)} gp</strong> — click Exit point (B)
+                    </span>
+                  ) : (
+                    (() => {
+                      const rawDelta = measureB.price - measureA.price;
+                      const rawPct = measureA.price > 0 ? (rawDelta / measureA.price) * 100 : 0;
+                      const taxPaid = calcGeTax(measureB.price, Boolean(item?.is_tax_exempt));
+                      const netProfit = rawDelta - taxPaid;
+                      const netRoi = measureA.price > 0 ? (netProfit / measureA.price) * 100 : 0;
+                      const spanStr = formatDurationSpan(measureB.ts - measureA.ts);
+                      return (
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+                          <span className="text-zinc-300">
+                            {formatGp(measureA.price)} → <span className="text-amber-300">{formatGp(measureB.price)}</span>
+                          </span>
+                          <span className="text-zinc-500">({spanStr})</span>
+                          <span className="text-zinc-400">
+                            Raw {rawDelta >= 0 ? '+' : ''}
+                            {rawPct.toFixed(2)}%
+                          </span>
+                          <span className="text-zinc-500">Tax −{formatGp(taxPaid, true)}</span>
+                          <span className={`font-bold ${netProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                            Net {formatSignedGp(netProfit)} ({netRoi >= 0 ? '+' : ''}
+                            {netRoi.toFixed(2)}%)
+                          </span>
+                        </div>
+                      );
+                    })()
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMeasureA(null);
+                      setMeasureB(null);
+                    }}
+                    title="Clear measurement"
+                    className="ml-1 rounded p-0.5 text-zinc-400 hover:bg-white/[0.1] hover:text-white"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              )}
+              <div ref={priceContainerRef} className={`w-full ${measureMode ? 'cursor-crosshair' : ''}`} />
             </div>
 
             {/* Upgraded Lower Pane Header with 1-Click Mode Switch */}

@@ -244,6 +244,8 @@ class CollectorService:
         if self.ml_predictor is not None:
             if self.ml_predictor.loaded:
                 self.ml_predictor.refresh_predictions(self.state)
+                await self.repo.log_ml_snapshots(self.state, self.ml_predictor)
+                await self.repo.grade_ml_snapshots()
             await self._maybe_schedule_daily_ml_train()
         self.state.bootstrap_bg_done = True
         self.state.bootstrap_progress["bg_done"] = True
@@ -355,6 +357,8 @@ class CollectorService:
                         self.state.recompute_all_metrics()
                         if self.ml_predictor is not None and self.ml_predictor.loaded:
                             self.ml_predictor.refresh_predictions(self.state)
+                            await self.repo.log_ml_snapshots(self.state, self.ml_predictor)
+                            await self.repo.grade_ml_snapshots()
                         logger.info("Ingested 1h candle bucket %d (%d items)", actual_ts, len(data))
                 except Exception as exc:
                     logger.warning("1h poll failed for %d: %s", closed_1h, exc)
