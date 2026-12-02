@@ -14,7 +14,7 @@ export function Settings({ activeSubTab, onChangeSubTab, onModelUpdated }: Props
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap rounded-xl border border-white/[0.08] bg-[#0c0c0f] p-1">
+        <div className="inline-flex flex-wrap gap-0.5 rounded-xl border border-white/[0.08] bg-[#0a0a0e] p-1">
           <button
             type="button"
             onClick={() => onChangeSubTab('ml')}

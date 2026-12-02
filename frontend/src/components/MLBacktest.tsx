@@ -151,7 +151,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
 
   if (loading && !status) {
     return (
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-10 text-center text-xs text-zinc-500">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-10 text-center text-xs text-zinc-500">
         Loading ML model diagnostics & walk-forward backtest report...
       </div>
     );
@@ -163,7 +163,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
   return (
     <div className="space-y-5">
       {/* Header Banner */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
@@ -253,7 +253,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
 
       {/* Empty State when never trained */}
       {!summary ? (
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-8 text-center space-y-3">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-8 text-center space-y-3">
           <Sparkles className="mx-auto h-7 w-7 text-amber-400" />
           <div className="text-sm font-semibold text-zinc-100">Ready for Walk-Forward Training</div>
           <p className="mx-auto max-w-lg text-xs text-zinc-400 leading-relaxed">
@@ -266,7 +266,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
           {/* Out-of-Sample Head-to-Head KPI Comparison */}
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             {/* 4h Active / Bounce */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-4 space-y-2.5">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   4h Active / Bounce (OOS)
@@ -306,7 +306,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
             </div>
 
             {/* 12h Overnight */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-4 space-y-2.5">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   12h Overnight (OOS)
@@ -336,7 +336,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
             </div>
 
             {/* Simulated Equity */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-4 space-y-2.5">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   Simulated 25M Bankroll
@@ -525,7 +525,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
 
           {/* Equity Curve */}
           {report?.equity_curve && (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-3">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-3">
               <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
                 <TrendingUp className="h-4 w-4 text-emerald-400" /> Walk-Forward Out-of-Sample Equity Curve
               </h3>
@@ -536,7 +536,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
           {/* Fold Breakdown + Feature Importances */}
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             {/* Per-Fold Table */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-3">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-zinc-100">Expanding Walk-Forward Folds</h3>
                 <span className="flex items-center gap-1 text-[11px] text-zinc-500">
@@ -581,7 +581,7 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
             </div>
 
             {/* Top Feature Importances */}
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-3">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
                   <BarChart3 className="h-4 w-4 text-amber-400" /> Top Signal Drivers (Gain %)

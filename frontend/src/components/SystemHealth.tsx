@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
-  Bell,
   CheckCircle2,
   Cpu,
   Database,
@@ -177,7 +176,7 @@ export function SystemHealth() {
 
   if (loading && !data) {
     return (
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-10 text-center text-xs text-zinc-500">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-10 text-center text-xs text-zinc-500">
         Loading system & data health telemetry...
       </div>
     );
@@ -193,7 +192,7 @@ export function SystemHealth() {
 
   if (!data) return null;
 
-  const { dataset, engine, runtime, integrations } = data;
+  const { dataset, engine, runtime } = data;
   const isHealthy = data.overall_status === 'healthy';
   const ramPct =
     runtime.system_ram_used_mb !== null && runtime.system_ram_total_mb
@@ -212,7 +211,7 @@ export function SystemHealth() {
   return (
     <div className="space-y-5">
       {/* Top Status Banner + Quick KPI Strip */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-4 sm:p-5">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 sm:p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div
@@ -309,7 +308,7 @@ export function SystemHealth() {
       {/* 2x2 Observability Grid */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {/* Card 1: Dataset & History Coverage */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-4">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
               <Database className="h-4 w-4 text-sky-400" /> Dataset & History Coverage
@@ -387,7 +386,7 @@ export function SystemHealth() {
         </div>
 
         {/* Card 2: Live Engine & Ingestion Telemetry */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-4">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
               <Activity className="h-4 w-4 text-emerald-400" /> Live Engine & Ingestion
@@ -464,7 +463,7 @@ export function SystemHealth() {
         </div>
 
         {/* Card 3: Runtime & Storage (cross-platform: local or server) */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-4">
+        <div className="lg:col-span-2 rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
               <Server className="h-4 w-4 text-violet-400" /> Runtime & Storage
@@ -475,7 +474,7 @@ export function SystemHealth() {
           </div>
 
           {hasOsTelemetry && (
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="grid grid-cols-2 gap-2.5 text-xs lg:grid-cols-4">
               {runtime.process_rss_mb !== null && (
                 <div className="rounded-xl border border-white/[0.06] bg-[#060608] p-3">
                   <div className="flex items-center gap-1 text-[10px] uppercase tracking-wider text-zinc-500">
@@ -563,81 +562,10 @@ export function SystemHealth() {
             )}
           </div>
         </div>
-
-        {/* Card 4: Integrations & Alert Diagnostics */}
-        <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">
-              <Bell className="h-4 w-4 text-amber-400" /> Integrations & Alert Diagnostics
-            </h3>
-            <span className="text-[11px] tabular-nums text-zinc-500">
-              {integrations.alerts_24h_total} alerts (24h)
-            </span>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5 text-xs">
-            <div className="rounded-xl border border-white/[0.06] bg-[#060608] p-3">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase tracking-wider text-zinc-500">Discord Webhook</span>
-                <span
-                  className={`h-2 w-2 rounded-full ${
-                    !integrations.discord_configured
-                      ? 'bg-zinc-600'
-                      : integrations.last_discord_ok === false
-                        ? 'bg-rose-400'
-                        : 'bg-emerald-400'
-                  }`}
-                />
-              </div>
-              <div className="mt-1 font-semibold tabular-nums text-zinc-200">
-                {integrations.discord_configured
-                  ? `${integrations.discord_sent_count} sent · ${integrations.discord_fail_count} err`
-                  : 'Not configured'}
-              </div>
-              <div className="mt-0.5 text-[11px] text-zinc-500">
-                {integrations.last_discord_error
-                  ? `Err: ${integrations.last_discord_error}`
-                  : `Last: ${formatAgeFromTs(integrations.last_discord_sent_ts)}`}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-white/[0.06] bg-[#060608] p-3">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">Pinned Watchlist</div>
-              <div className="mt-1 font-semibold tabular-nums text-zinc-200">
-                {integrations.watchlist_count} watched {integrations.watchlist_count === 1 ? 'item' : 'items'}
-              </div>
-              <div className="mt-0.5 text-[11px] text-zinc-500">
-                Synced live to top Watch bar
-              </div>
-            </div>
-          </div>
-
-          {/* 24h Alert Breakdown */}
-          <div className="rounded-xl border border-white/[0.06] bg-[#060608] p-3 text-xs">
-            <div className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-zinc-500">
-              24-Hour Alert Breakdown
-            </div>
-            {Object.keys(integrations.alerts_24h_by_type).length === 0 ? (
-              <div className="text-[11px] text-zinc-500">No alerts fired in the last 24 hours.</div>
-            ) : (
-              <div className="flex flex-wrap gap-1.5">
-                {Object.entries(integrations.alerts_24h_by_type).map(([type, count]) => (
-                  <span
-                    key={type}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-white/[0.08] bg-zinc-900/90 px-2 py-1 text-[11px] text-zinc-300"
-                  >
-                    <span className="font-mono text-[10px] text-zinc-400">{type}</span>
-                    <span className="font-semibold tabular-nums text-zinc-100">{count}</span>
-                  </span>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
       </div>
 
       {/* Safe Maintenance Actions */}
-      <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-5 space-y-3">
+      <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-5 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="flex items-center gap-2 text-sm font-bold text-zinc-100">

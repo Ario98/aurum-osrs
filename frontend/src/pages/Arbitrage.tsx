@@ -20,63 +20,69 @@ export function Arbitrage({ members, tickVersion, onOpenChart }: Props) {
   }, [members, tickVersion]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-3.5">
-        <div className="flex flex-wrap gap-1.5">
+    <div className="space-y-3">
+      {/* Unified Single Control Bar (matching Market, Drops & Overnight) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl border border-white/[0.08] bg-[#0a0a0e] p-1">
           <button
+            type="button"
             onClick={() => setTab('sets')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-              tab === 'sets'
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'border border-white/[0.06] bg-[#070709] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              tab === 'sets' ? 'bg-zinc-100 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <Package className="h-3.5 w-3.5" /> GE Item Sets ({data?.sets.length || 0})
+            <Package className="h-3.5 w-3.5" />
+            <span>Item Sets</span>
+            <span className="font-mono-num text-[10px] opacity-70">{data?.sets.length || 0}</span>
           </button>
           <button
+            type="button"
             onClick={() => setTab('decanting')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-              tab === 'decanting'
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'border border-white/[0.06] bg-[#070709] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              tab === 'decanting' ? 'bg-zinc-100 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <FlaskConical className="h-3.5 w-3.5" /> Decanting ({data?.decanting.length || 0})
+            <FlaskConical className="h-3.5 w-3.5" />
+            <span>Decanting</span>
+            <span className="font-mono-num text-[10px] opacity-70">{data?.decanting.length || 0}</span>
           </button>
           <button
+            type="button"
             onClick={() => setTab('herbs')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-              tab === 'herbs'
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'border border-white/[0.06] bg-[#070709] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              tab === 'herbs' ? 'bg-zinc-100 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <Leaf className="h-3.5 w-3.5" /> Zahur & Herbs ({data?.herbs_zahur?.length || 0})
+            <Leaf className="h-3.5 w-3.5" />
+            <span>Zahur &amp; Herbs</span>
+            <span className="font-mono-num text-[10px] opacity-70">{data?.herbs_zahur?.length || 0}</span>
           </button>
           <button
+            type="button"
             onClick={() => setTab('processing')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-              tab === 'processing'
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'border border-white/[0.06] bg-[#070709] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              tab === 'processing' ? 'bg-zinc-100 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <Wand2 className="h-3.5 w-3.5" /> Planks & Enchanting ({data?.processing?.length || 0})
+            <Wand2 className="h-3.5 w-3.5" />
+            <span>Processing</span>
+            <span className="font-mono-num text-[10px] opacity-70">{data?.processing?.length || 0}</span>
           </button>
           <button
+            type="button"
             onClick={() => setTab('alch')}
-            className={`flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold transition ${
-              tab === 'alch'
-                ? 'bg-zinc-100 text-zinc-950'
-                : 'border border-white/[0.06] bg-[#070709] text-zinc-400 hover:bg-zinc-900 hover:text-zinc-200'
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+              tab === 'alch' ? 'bg-zinc-100 text-zinc-950 shadow-xs' : 'text-zinc-400 hover:text-zinc-100'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5" /> High Alch ({data?.high_alch.length || 0})
+            <Sparkles className="h-3.5 w-3.5" />
+            <span>High Alch</span>
+            <span className="font-mono-num text-[10px] opacity-70">{data?.high_alch.length || 0}</span>
           </button>
         </div>
 
-        <div className="text-xs text-zinc-500 tabular-nums">
-          Live Nature Rune <strong className="text-emerald-400">{formatGp(data?.nature_rune_price)} gp</strong> · Exact 2% GE tax included
+        <div className="text-[11px] font-mono-num text-zinc-500">
+          Nature Rune <strong className="text-emerald-400">{formatGp(data?.nature_rune_price)} gp</strong> · 2% GE tax included
         </div>
       </div>
 
@@ -84,14 +90,14 @@ export function Arbitrage({ members, tickVersion, onOpenChart }: Props) {
       {tab === 'sets' && (
         <div className="space-y-2.5">
           {!data || data.sets.length === 0 ? (
-            <div className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] p-8 text-center text-xs text-zinc-500">
+            <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-8 text-center text-xs text-zinc-500">
               No profitable GE Item Set pack/unpack spreads found right now.
             </div>
           ) : (
             data.sets.map((s) => {
               const isOpen = expandedSet === s.set_id;
               return (
-                <div key={s.set_id} className="rounded-2xl border border-white/[0.08] bg-[#0c0c0f] overflow-hidden">
+                <div key={s.set_id} className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] overflow-hidden">
                   <div
                     onClick={() => setExpandedSet(isOpen ? null : s.set_id)}
                     className="flex cursor-pointer flex-wrap items-center justify-between gap-3 p-4 hover:bg-white/[0.03]"
@@ -176,7 +182,7 @@ export function Arbitrage({ members, tickVersion, onOpenChart }: Props) {
 
       {/* POTION DECANTING */}
       {tab === 'decanting' && (
-        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0c0c0f]">
+        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0a0a0e]">
           <table className="w-full text-left text-xs tabular-nums">
             <thead className="border-b border-white/[0.07] bg-[#08080b] text-[10px] uppercase tracking-widest text-zinc-500">
               <tr>
@@ -232,7 +238,7 @@ export function Arbitrage({ members, tickVersion, onOpenChart }: Props) {
 
       {/* ZAHUR UNFINISHED POTIONS & HERB CLEANING */}
       {tab === 'herbs' && (
-        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0c0c0f]">
+        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0a0a0e]">
           {!data || !data.herbs_zahur || data.herbs_zahur.length === 0 ? (
             <div className="p-8 text-center text-xs text-zinc-500">
               {members
@@ -307,7 +313,7 @@ export function Arbitrage({ members, tickVersion, onOpenChart }: Props) {
 
       {/* PLANKS & JEWELRY ENCHANTING */}
       {tab === 'processing' && (
-        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0c0c0f]">
+        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0a0a0e]">
           {!data || !data.processing || data.processing.length === 0 ? (
             <div className="p-8 text-center text-xs text-zinc-500">
               No profitable Plank Make, Sawmill, or Enchanting spreads found right now.
@@ -386,7 +392,7 @@ export function Arbitrage({ members, tickVersion, onOpenChart }: Props) {
 
       {/* HIGH ALCH */}
       {tab === 'alch' && (
-        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0c0c0f]">
+        <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0a0a0e]">
           <table className="w-full text-left text-xs tabular-nums">
             <thead className="border-b border-white/[0.07] bg-[#08080b] text-[10px] uppercase tracking-widest text-zinc-500">
               <tr>

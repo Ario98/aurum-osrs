@@ -6,6 +6,7 @@ import {
   Coins,
   Flame,
   FlaskConical,
+  Heart,
   HelpCircle,
   Lock,
   LogOut,
@@ -307,9 +308,10 @@ export default function App() {
           href={BRAND_REPO_URL}
           target="_blank"
           rel="noreferrer"
-          className="mt-5 text-[11px] text-zinc-600 transition hover:text-amber-300/80"
+          className="mt-5 inline-flex items-center gap-1.5 text-[11px] text-zinc-600 transition hover:text-amber-300/80"
         >
-          {BRAND_NAME} · {BRAND_SIGNATURE}
+          <span>{BRAND_NAME} · {BRAND_SIGNATURE}</span>
+          <Heart className="h-3 w-3 text-rose-400 fill-rose-400/80" />
         </a>
       </div>
     );
@@ -688,9 +690,10 @@ export default function App() {
               href={BRAND_REPO_URL}
               target="_blank"
               rel="noreferrer"
-              className="font-medium text-zinc-500 transition hover:text-amber-300"
+              className="inline-flex items-center gap-1.5 font-medium text-zinc-500 transition hover:text-amber-300"
             >
-              {BRAND_SIGNATURE}
+              <span>{BRAND_SIGNATURE}</span>
+              <Heart className="h-3 w-3 text-rose-400 fill-rose-400/80" />
             </a>
           </div>
         </footer>
