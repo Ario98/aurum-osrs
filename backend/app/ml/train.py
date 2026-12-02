@@ -10,6 +10,7 @@ Run directly as a subprocess so FastAPI's event loop & live 20s ticks are never 
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import logging
 import time
@@ -362,10 +363,21 @@ def run_training_pipeline(
     )
 
     # Fit final production 4h/12h models on 100% of clean dataset
+    dataset_items = int(ds["items"])
     prod_4h = _fit_hgb_binary(X, y4_win)
     prod_4h_reg = _fit_hgb_reg(X, y4_roi)
     prod_12h_cls = _fit_hgb_binary(X, y12_win)
     prod_12h_reg = _fit_hgb_reg(X, y12_roi)
+
+    # Free 1h training arrays before loading 5m candles to stay well within 3.8GB VPS RAM
+    del (
+        ds, X, ts, y4_win, y4_roi, y12_win, y12_roi, rule4, rule12, cap4_gp, cap12_gp,
+        all_ts, all_p4, all_p12, all_r12, all_y4_w, all_y4_r, all_y12_w, all_y12_r,
+        all_ru4, all_ru12, all_cap4, all_cap12,
+        oos_ts, oos_p4, oos_p12, oos_r12, oos_y4_win, oos_y4_roi, oos_y12_win, oos_y12_roi,
+        oos_rule4, oos_rule12, oos_cap4, oos_cap12,
+    )
+    gc.collect()
 
     # ------------------------------------------------------------------
     # Short-Horizon (+30m Active Flip) Walk-Forward Validation & Training on candles_5m
@@ -376,7 +388,7 @@ def run_training_pipeline(
     try:
         ds5 = build_5m_training_dataset(
             db_path,
-            lookback_days=14,
+            lookback_days=7,
             min_item_candles=48,
             min_hourly_gp_vol=min_hourly_gp_vol,
         )
@@ -489,7 +501,7 @@ def run_training_pipeline(
         "trained_at": int(time.time()),
         "elapsed_sec": elapsed_sec,
         "dataset_rows": rows,
-        "dataset_items": int(ds["items"]),
+        "dataset_items": dataset_items,
         "lookback_days": lookback_days,
         "embargo_hours": 12,
         "summary": {

@@ -37,6 +37,9 @@ class SettingsUpdateRequest(BaseModel):
     discord_arb_alerts: Optional[bool] = None
     alert_min_dump_score: Optional[float] = Field(default=None, ge=30, le=99)
     alert_min_arb_profit: Optional[int] = Field(default=None, ge=1_000)
+    timezone: Optional[str] = Field(default=None, max_length=64)
+    bed_hour: Optional[int] = Field(default=None, ge=0, le=23)
+    wake_hour: Optional[int] = Field(default=None, ge=0, le=23)
 
 
 class TestDiscordRequest(BaseModel):
@@ -101,6 +104,9 @@ async def get_settings_endpoint(request: Request) -> dict[str, Any]:
         "discord_arb_alerts": bool(saved.get("discord_arb_alerts", True)),
         "alert_min_dump_score": float(saved.get("alert_min_dump_score", 72)),
         "alert_min_arb_profit": int(saved.get("alert_min_arb_profit", 75_000)),
+        "timezone": str(saved.get("timezone", "auto")),
+        "bed_hour": int(saved.get("bed_hour", 23)),
+        "wake_hour": int(saved.get("wake_hour", 7)),
         "wiki_user_agent": cfg.wiki_user_agent,
     }
 

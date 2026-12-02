@@ -150,6 +150,17 @@ CREATE TABLE IF NOT EXISTS watchlist (
     updated_at INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS overnight_picks (
+    item_id INTEGER PRIMARY KEY,
+    item_name TEXT NOT NULL,
+    tier TEXT NOT NULL DEFAULT 'balanced',
+    buy_price INTEGER NOT NULL,
+    sell_price INTEGER NOT NULL,
+    quantity INTEGER NOT NULL,
+    best_sell_hour_local INTEGER,
+    added_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ml_prediction_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     snapshot_ts INTEGER NOT NULL,

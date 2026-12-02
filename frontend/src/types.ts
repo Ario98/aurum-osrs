@@ -438,6 +438,9 @@ export interface UserSettings {
   discord_arb_alerts: boolean;
   alert_min_dump_score: number;
   alert_min_arb_profit: number;
+  timezone?: string;
+  bed_hour?: number;
+  wake_hour?: number;
   wiki_user_agent: string;
 }
 
@@ -449,11 +452,55 @@ export interface ChartPoint {
   lowPriceVolume: number;
 }
 
+export type OvernightTierKey = 'safe' | 'balanced' | 'bold';
+
+export interface OvernightTier {
+  tier: OvernightTierKey;
+  label: string;
+  hint: string;
+  buy_price: number;
+  sell_price: number;
+  quantity: number;
+  tax_per_unit: number;
+  total_tax: number;
+  net_margin_unit: number;
+  net_roi_pct: number;
+  est_net_profit: number;
+  capital_required: number;
+  fill_confidence: 'HIGH' | 'MEDIUM' | 'PATIENT';
+}
+
+export interface OvernightHourlyPoint {
+  hour: number;
+  label: string;
+  bias_pct: number;
+  low_bias_pct: number;
+  high_bias_pct: number;
+  est_price: number;
+  vol_ratio: number;
+  zone: 'pre_bed' | 'sleep' | 'morning' | 'day';
+}
+
+export interface SleepScheduleContext {
+  bed_hour: number;
+  wake_hour: number;
+  sleep_hours: number;
+  tz_offset_min: number;
+  local_hour: number;
+  local_minute: number;
+  local_time_label: string;
+  mins_to_bed: number;
+  phase: 'buy_window' | 'sleeping' | 'morning_sell' | 'day_preview';
+  phase_label: string;
+  phase_sublabel: string;
+}
+
 export interface OvernightFlip {
   item_id: number;
   item_name: string;
   icon: string;
   members: boolean;
+  active_tier?: OvernightTierKey;
   buy_price: number;
   sell_price: number;
   live_low: number;
@@ -485,6 +532,16 @@ export interface OvernightFlip {
   max_7d: number;
   score: number;
   reason: string;
+  best_buy_hour_local: number;
+  best_sell_hour_local: number;
+  sell_window_end_local: number;
+  sell_timing_bucket: 'morning' | 'midday' | 'afternoon';
+  sell_window_label: string;
+  diurnal_swing_pct: number;
+  has_diurnal_data: boolean;
+  hourly_curve: OvernightHourlyPoint[];
+  tiers: Record<OvernightTierKey, OvernightTier>;
+  ml_verdict?: string | null;
   ml?: MLPrediction | null;
 }
 
@@ -493,6 +550,7 @@ export interface OvernightResponse {
   slots: number;
   style: OvernightStyle;
   members: boolean;
+  schedule: SleepScheduleContext;
   ml_meta?: MLMeta;
   summary: {
     allocated_capital: number;
@@ -501,6 +559,37 @@ export interface OvernightResponse {
     picks_count: number;
   };
   flips: OvernightFlip[];
+}
+
+export interface OvernightPick {
+  item_id: number;
+  item_name: string;
+  icon: string;
+  tier: OvernightTierKey;
+  buy_price: number;
+  sell_price: number;
+  quantity: number;
+  live_low: number | null;
+  live_high: number | null;
+  tax_per_unit: number;
+  net_margin_unit: number;
+  est_net_profit: number;
+  net_roi_pct: number;
+  capital_required: number;
+  best_sell_hour_local: number | null;
+  sell_window_label: string | null;
+  added_at: number;
+  ml?: MLPrediction | null;
+}
+
+export interface OvernightPicksResponse {
+  picks: OvernightPick[];
+  summary: {
+    count: number;
+    total_capital: number;
+    total_est_profit: number;
+    avg_roi_pct: number;
+  };
 }
 
 export interface WatchlistItem {

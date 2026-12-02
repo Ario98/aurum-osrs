@@ -6,13 +6,32 @@ import time
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
 
 from app.auth import require_auth
-from app.engine.strategies import generate_overnight_flips, generate_trade_calls
+from app.engine.strategies import (
+    build_item_overnight_plan,
+    compute_sleep_schedule_context,
+    generate_overnight_flips,
+    generate_trade_calls,
+)
+from app.engine.tax import calculate_ge_tax
 from app.entitlements import FeatureKey, build_entitlements_payload, has_feature
 from app.routers.system import compute_quick_health
 
 router = APIRouter(prefix="/api/market", tags=["market"], dependencies=[Depends(require_auth)])
+
+
+class OvernightPickUpsertRequest(BaseModel):
+    item_id: int = Field(ge=1)
+    tier: str = Field(default="balanced", pattern="^(safe|balanced|bold)$")
+    buy_price: Optional[int] = Field(default=None, ge=1)
+    sell_price: Optional[int] = Field(default=None, ge=1)
+    quantity: Optional[int] = Field(default=None, ge=1)
+    best_sell_hour_local: Optional[int] = Field(default=None, ge=0, le=23)
+    bed_hour: Optional[int] = Field(default=None, ge=0, le=23)
+    wake_hour: Optional[int] = Field(default=None, ge=0, le=23)
+    tz_offset_min: int = Field(default=0, ge=-720, le=840)
 
 
 @router.get("/status")
@@ -115,8 +134,11 @@ async def get_overnight_flips(
     slots: int = Query(default=8, ge=1, le=8),
     style: str = Query(default="balanced", pattern="^(balanced|safe|high_margin)$"),
     members: Optional[bool] = Query(default=None),
-    count: int = Query(default=16, ge=1, le=40),
+    count: int = Query(default=24, ge=1, le=40),
     ml_boost: bool = Query(default=True),
+    bed_hour: Optional[int] = Query(default=None, ge=0, le=23),
+    wake_hour: Optional[int] = Query(default=None, ge=0, le=23),
+    tz_offset_min: int = Query(default=0, ge=-720, le=840),
 ) -> dict[str, Any]:
     state = request.app.state.market_state
     repo = request.app.state.repo
@@ -127,12 +149,20 @@ async def get_overnight_flips(
     eff_cash = cash_stack if cash_stack is not None else int(saved.get("cash_stack", settings.default_cash_stack))
     eff_members = members if members is not None else bool(saved.get("members", settings.default_members))
     eff_slots = min(slots, 8 if eff_members else 3)
+    eff_bed = bed_hour if bed_hour is not None else int(saved.get("bed_hour", 23))
+    eff_wake = wake_hour if wake_hour is not None else int(saved.get("wake_hour", 7))
 
     ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings)
     ml_boost_allowed = has_feature(FeatureKey.ML_BOOST, settings)
     ml_loaded = bool(ml_allowed and ml and ml.loaded)
     ml_validated = bool(ml_allowed and ml and ml.validated)
     eff_ml_boost = bool(ml_boost_allowed and ml_boost and ml_validated)
+
+    schedule = compute_sleep_schedule_context(
+        bed_hour_local=eff_bed,
+        wake_hour_local=eff_wake,
+        tz_offset_min=tz_offset_min,
+    )
 
     flips = generate_overnight_flips(
         state=state,
@@ -143,6 +173,9 @@ async def get_overnight_flips(
         count=count,
         ml_predictions=(ml.predictions if ml_loaded else None),
         ml_boost_active=eff_ml_boost,
+        bed_hour_local=eff_bed,
+        wake_hour_local=eff_wake,
+        tz_offset_min=tz_offset_min,
     )
     planned = flips[:eff_slots]
     total_capital = sum(f["capital_required"] for f in planned)
@@ -154,6 +187,7 @@ async def get_overnight_flips(
         "slots": eff_slots,
         "style": style,
         "members": eff_members,
+        "schedule": schedule,
         "ml_meta": {
             "loaded": ml_loaded,
             "validated": ml_validated,
@@ -167,6 +201,205 @@ async def get_overnight_flips(
         },
         "flips": flips,
     }
+
+
+@router.get("/overnight/item/{item_id}")
+async def get_overnight_item_plan(
+    item_id: int,
+    request: Request,
+    cash_stack: Optional[int] = Query(default=None, ge=10_000),
+    slots: int = Query(default=8, ge=1, le=8),
+    style: str = Query(default="balanced", pattern="^(balanced|safe|high_margin)$"),
+    bed_hour: Optional[int] = Query(default=None, ge=0, le=23),
+    wake_hour: Optional[int] = Query(default=None, ge=0, le=23),
+    tz_offset_min: int = Query(default=0, ge=-720, le=840),
+) -> dict[str, Any]:
+    """Build a live Sleep-to-Day Flight Plan for any individual item."""
+    state = request.app.state.market_state
+    repo = request.app.state.repo
+    settings = request.app.state.settings
+    ml = getattr(request.app.state, "ml_predictor", None)
+    m = state.metrics.get(item_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    saved = await repo.get_all_settings()
+    eff_cash = cash_stack if cash_stack is not None else int(saved.get("cash_stack", settings.default_cash_stack))
+    eff_bed = bed_hour if bed_hour is not None else int(saved.get("bed_hour", 23))
+    eff_wake = wake_hour if wake_hour is not None else int(saved.get("wake_hour", 7))
+
+    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings)
+    ml_loaded = bool(ml_allowed and ml and ml.loaded)
+    ml_validated = bool(ml_allowed and ml and ml.validated)
+    ml_pred = ml.predictions.get(item_id) if ml_loaded else None
+
+    built = build_item_overnight_plan(
+        m=m,
+        state=state,
+        cash_stack=eff_cash,
+        slots=slots,
+        style=style,
+        bed_hour_local=eff_bed,
+        wake_hour_local=eff_wake,
+        tz_offset_min=tz_offset_min,
+        ml_pred=ml_pred,
+        ml_boost_active=ml_validated,
+        relaxed=True,
+    )
+    if built is None:
+        raise HTTPException(status_code=400, detail="Item has insufficient live quotes for an overnight plan")
+
+    schedule = compute_sleep_schedule_context(
+        bed_hour_local=eff_bed,
+        wake_hour_local=eff_wake,
+        tz_offset_min=tz_offset_min,
+    )
+    return {"schedule": schedule, "flip": built[1]}
+
+
+@router.get("/overnight/picks")
+async def list_overnight_picks(request: Request) -> dict[str, Any]:
+    """Return user's lightweight Tonight's Picks hydrated with live quotes & post-tax P&L."""
+    state = request.app.state.market_state
+    repo = request.app.state.repo
+    settings = request.app.state.settings
+    ml = getattr(request.app.state, "ml_predictor", None)
+    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings)
+    ml_loaded = bool(ml_allowed and ml and ml.loaded)
+
+    raw_picks = await repo.get_overnight_picks()
+    enriched: list[dict[str, Any]] = []
+    total_capital = 0
+    total_est_profit = 0
+
+    for p in raw_picks:
+        iid = int(p["item_id"])
+        m = state.metrics.get(iid)
+        buy_p = int(p["buy_price"])
+        sell_p = int(p["sell_price"])
+        qty = max(1, int(p["quantity"]))
+        exempt = bool(m.is_tax_exempt) if m else False
+        tax_u = calculate_ge_tax(sell_p, item_name=p["item_name"], exempt=exempt)
+        net_u = sell_p - buy_p - tax_u
+        est_prof = net_u * qty
+        cap = buy_p * qty
+        roi_pct = (net_u / buy_p * 100.0) if buy_p > 0 else 0.0
+        total_capital += cap
+        total_est_profit += est_prof
+        best_h = p.get("best_sell_hour_local")
+        ml_pred = ml.predictions.get(iid) if ml_loaded else None
+
+        enriched.append(
+            {
+                "item_id": iid,
+                "item_name": m.name if m else p["item_name"],
+                "icon": m.icon if m else "",
+                "tier": p["tier"],
+                "buy_price": buy_p,
+                "sell_price": sell_p,
+                "quantity": qty,
+                "live_low": m.low if m else None,
+                "live_high": m.high if m else None,
+                "tax_per_unit": tax_u,
+                "net_margin_unit": net_u,
+                "est_net_profit": est_prof,
+                "net_roi_pct": round(roi_pct, 2),
+                "capital_required": cap,
+                "best_sell_hour_local": int(best_h) if best_h is not None else None,
+                "sell_window_label": (
+                    f"{int(best_h):02d}:00–{(int(best_h) + 2) % 24:02d}:00"
+                    if best_h is not None
+                    else None
+                ),
+                "added_at": int(p["added_at"]),
+                "ml": ml_pred.to_dict() if ml_pred is not None else None,
+            }
+        )
+
+    return {
+        "picks": enriched,
+        "summary": {
+            "count": len(enriched),
+            "total_capital": total_capital,
+            "total_est_profit": total_est_profit,
+            "avg_roi_pct": round((total_est_profit / total_capital * 100.0) if total_capital > 0 else 0.0, 2),
+        },
+    }
+
+
+@router.post("/overnight/picks")
+async def upsert_overnight_pick_endpoint(body: OvernightPickUpsertRequest, request: Request) -> dict[str, Any]:
+    """Pin an item (with chosen Safe/Balanced/Bold tier) into Tonight's Overnight Picks."""
+    state = request.app.state.market_state
+    repo = request.app.state.repo
+    settings = request.app.state.settings
+    ml = getattr(request.app.state, "ml_predictor", None)
+
+    m = state.metrics.get(body.item_id)
+    if not m:
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    buy_p = body.buy_price
+    sell_p = body.sell_price
+    qty = body.quantity
+    best_h = body.best_sell_hour_local
+
+    # If called via quick 1-click "+ Overnight" from Item Page without explicit prices, auto-fill from live Flight Plan!
+    if buy_p is None or sell_p is None or qty is None or best_h is None:
+        saved = await repo.get_all_settings()
+        eff_cash = int(saved.get("cash_stack", settings.default_cash_stack))
+        eff_members = bool(saved.get("members", settings.default_members))
+        eff_bed = body.bed_hour if body.bed_hour is not None else int(saved.get("bed_hour", 23))
+        eff_wake = body.wake_hour if body.wake_hour is not None else int(saved.get("wake_hour", 7))
+        ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings)
+        ml_pred = ml.predictions.get(body.item_id) if (ml_allowed and ml and ml.loaded) else None
+        style_for_tier = "safe" if body.tier == "safe" else ("high_margin" if body.tier == "bold" else "balanced")
+        built = build_item_overnight_plan(
+            m=m,
+            state=state,
+            cash_stack=eff_cash,
+            slots=8 if eff_members else 3,
+            style=style_for_tier,
+            bed_hour_local=eff_bed,
+            wake_hour_local=eff_wake,
+            tz_offset_min=body.tz_offset_min,
+            ml_pred=ml_pred,
+            relaxed=True,
+        )
+        if built is not None:
+            tier_obj = built[1]["tiers"][body.tier]
+            buy_p = buy_p if buy_p is not None else int(tier_obj["buy_price"])
+            sell_p = sell_p if sell_p is not None else int(tier_obj["sell_price"])
+            qty = qty if qty is not None else max(1, int(tier_obj["quantity"]))
+            best_h = best_h if best_h is not None else int(built[1]["best_sell_hour_local"])
+
+    if buy_p is None or sell_p is None:
+        buy_p = int(m.suggested_buy or m.low or 1)
+        sell_p = int(m.suggested_sell or m.high or (buy_p + 1))
+    qty = max(1, int(qty or 1))
+
+    await repo.upsert_overnight_pick(
+        item_id=m.id,
+        item_name=m.name,
+        tier=body.tier,
+        buy_price=buy_p,
+        sell_price=sell_p,
+        quantity=qty,
+        best_sell_hour_local=best_h,
+    )
+    return await list_overnight_picks(request)
+
+
+@router.delete("/overnight/picks/{item_id}")
+async def remove_overnight_pick_endpoint(item_id: int, request: Request) -> dict[str, Any]:
+    await request.app.state.repo.delete_overnight_pick(item_id)
+    return await list_overnight_picks(request)
+
+
+@router.delete("/overnight/picks")
+async def clear_overnight_picks_endpoint(request: Request) -> dict[str, Any]:
+    await request.app.state.repo.clear_overnight_picks()
+    return await list_overnight_picks(request)
 
 
 @router.get("/scanner")

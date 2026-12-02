@@ -8,8 +8,12 @@ import type {
   MarketStatus,
   MLMeta,
   MLStatusResponse,
+  OvernightFlip,
+  OvernightPicksResponse,
   OvernightResponse,
   OvernightStyle,
+  OvernightTierKey,
+  SleepScheduleContext,
   ScannerPreset,
   StrategyMode,
   SystemHealthResponse,
@@ -86,6 +90,9 @@ export const api = {
     members: boolean;
     count?: number;
     ml_boost?: boolean;
+    bed_hour?: number;
+    wake_hour?: number;
+    tz_offset_min?: number;
   }) => {
     const q = new URLSearchParams();
     q.set('cash_stack', String(params.cash_stack));
@@ -94,8 +101,53 @@ export const api = {
     q.set('members', String(params.members));
     if (params.count !== undefined) q.set('count', String(params.count));
     if (params.ml_boost !== undefined) q.set('ml_boost', String(params.ml_boost));
+    if (params.bed_hour !== undefined) q.set('bed_hour', String(params.bed_hour));
+    if (params.wake_hour !== undefined) q.set('wake_hour', String(params.wake_hour));
+    if (params.tz_offset_min !== undefined) q.set('tz_offset_min', String(params.tz_offset_min));
     return request<OvernightResponse>(`/api/market/overnight?${q.toString()}`);
   },
+  overnightItemPlan: (
+    itemId: number,
+    params: {
+      cash_stack?: number;
+      slots?: number;
+      style?: OvernightStyle;
+      bed_hour?: number;
+      wake_hour?: number;
+      tz_offset_min?: number;
+    },
+  ) => {
+    const q = new URLSearchParams();
+    if (params.cash_stack !== undefined) q.set('cash_stack', String(params.cash_stack));
+    if (params.slots !== undefined) q.set('slots', String(params.slots));
+    if (params.style !== undefined) q.set('style', params.style);
+    if (params.bed_hour !== undefined) q.set('bed_hour', String(params.bed_hour));
+    if (params.wake_hour !== undefined) q.set('wake_hour', String(params.wake_hour));
+    if (params.tz_offset_min !== undefined) q.set('tz_offset_min', String(params.tz_offset_min));
+    return request<{ schedule: SleepScheduleContext; flip: OvernightFlip }>(
+      `/api/market/overnight/item/${itemId}?${q.toString()}`,
+    );
+  },
+  overnightPicks: () => request<OvernightPicksResponse>('/api/market/overnight/picks'),
+  upsertOvernightPick: (body: {
+    item_id: number;
+    tier?: OvernightTierKey;
+    buy_price?: number;
+    sell_price?: number;
+    quantity?: number;
+    best_sell_hour_local?: number;
+    bed_hour?: number;
+    wake_hour?: number;
+    tz_offset_min?: number;
+  }) =>
+    request<OvernightPicksResponse>('/api/market/overnight/picks', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  removeOvernightPick: (itemId: number) =>
+    request<OvernightPicksResponse>(`/api/market/overnight/picks/${itemId}`, { method: 'DELETE' }),
+  clearOvernightPicks: () =>
+    request<OvernightPicksResponse>('/api/market/overnight/picks', { method: 'DELETE' }),
   scanner: (params: {
     q?: string;
     preset?: ScannerPreset;

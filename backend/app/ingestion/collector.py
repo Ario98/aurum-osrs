@@ -236,10 +236,10 @@ class CollectorService:
             self.bg_fetched = 0
             logger.info("Background %dd 1h history already complete", self.settings.bootstrap_1h_background_days)
 
-        # Roll up completed UTC days into permanent candles_24h & compute 30d seasonality
+        # Roll up completed UTC days into permanent candles_24h & compute 30d diurnal profiles
         rolled = await self.repo.rollup_candles_24h()
-        seasonality = await self.repo.compute_30d_hour_seasonality()
-        self.state.set_seasonality_30d(seasonality)
+        diurnal = await self.repo.compute_30d_hourly_diurnal()
+        self.state.set_diurnal_30d(diurnal)
         self.state.recompute_all_metrics()
         if self.ml_predictor is not None:
             if self.ml_predictor.loaded:
@@ -250,9 +250,9 @@ class CollectorService:
         self.state.bootstrap_bg_done = True
         self.state.bootstrap_progress["bg_done"] = True
         logger.info(
-            "Background enrichment complete: rolled %d daily rows, computed 30d seasonality for %d items",
+            "Background enrichment complete: rolled %d daily rows, computed 30d diurnal profiles for %d items",
             rolled,
-            len(seasonality),
+            len(diurnal),
         )
         await self.broadcast_cb({"type": "enrichment_complete", "progress": self.state.bootstrap_progress})
 
@@ -373,8 +373,8 @@ class CollectorService:
 
             try:
                 await self.repo.rollup_candles_24h()
-                seasonality = await self.repo.compute_30d_hour_seasonality()
-                self.state.set_seasonality_30d(seasonality)
+                diurnal = await self.repo.compute_30d_hourly_diurnal()
+                self.state.set_diurnal_30d(diurnal)
                 await self.db.prune_old_candles(
                     retention_5m_days=self.settings.retention_5m_days,
                     retention_1h_days=self.settings.retention_1h_days,
@@ -489,15 +489,15 @@ class CollectorService:
         }
 
     async def run_rollup_and_seasonality(self) -> dict[str, Any]:
-        """On-demand safe action: refresh daily candles_24h rollup + 30d hour seasonality."""
+        """On-demand safe action: refresh daily candles_24h rollup + 30d hour diurnal profiles."""
         t0 = time.perf_counter()
         rolled = await self.repo.rollup_candles_24h()
-        seasonality = await self.repo.compute_30d_hour_seasonality()
-        self.state.set_seasonality_30d(seasonality)
+        diurnal = await self.repo.compute_30d_hourly_diurnal()
+        self.state.set_diurnal_30d(diurnal)
         recompute_ms = self.state.recompute_all_metrics()
         return {
             "rolled_24h_rows": rolled,
-            "seasonality_items": len(seasonality),
+            "seasonality_items": len(diurnal),
             "recompute_ms": round(recompute_ms, 2),
             "elapsed_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         }

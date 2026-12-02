@@ -269,8 +269,11 @@ class MarketState:
         # Cached slow candle aggregates (rebuilt only when 5m/1h candles arrive!)
         self._candle_stats: dict[int, CachedCandleStats] = {}
         self._candles_dirty: bool = True
-        # Optional 30-day multi-week seasonality map loaded from SQLite: item_id -> {hour: bias_pct}
+        # Optional 30-day multi-week seasonality & full diurnal profiles loaded from SQLite:
+        # item_id -> {utc_hour: mid_bias_pct}
         self._seasonality_30d: dict[int, dict[int, float]] = {}
+        # item_id -> {utc_hour: (mid_bias_pct, low_bias_pct, high_bias_pct, vol_ratio)}
+        self._diurnal_30d: dict[int, dict[int, tuple[float, float, float, float]]] = {}
 
         # Computed snapshots
         self.metrics: dict[int, ItemMetrics] = {}
@@ -307,6 +310,69 @@ class MarketState:
     def set_seasonality_30d(self, mapping: dict[int, dict[int, float]]) -> None:
         self._seasonality_30d = mapping
         self._candles_dirty = True
+
+    def set_diurnal_30d(self, mapping: dict[int, dict[int, tuple[float, float, float, float]]]) -> None:
+        self._diurnal_30d = mapping
+        self._seasonality_30d = {
+            item_id: {hr: vals[0] for hr, vals in hr_map.items()}
+            for item_id, hr_map in mapping.items()
+        }
+        self._candles_dirty = True
+
+    def get_item_diurnal_profile(self, item_id: int) -> dict[int, tuple[float, float, float, float]]:
+        """Return UTC hour (0..23) -> (mid_bias_pct, low_bias_pct, high_bias_pct, vol_ratio).
+
+        Uses the 30-day SQLite diurnal profile when available, falling back smoothly to
+        7-day in-memory hourly candles so every item has a live Sleep-to-Day curve immediately.
+        """
+        cached = self._diurnal_30d.get(item_id)
+        if cached and len(cached) >= 6:
+            return cached
+
+        c1h = self.candles_1h.get(item_id)
+        if not c1h:
+            s30 = self._seasonality_30d.get(item_id)
+            if s30:
+                return {hr: (b, b, b, 1.0) for hr, b in s30.items()}
+            return {}
+
+        buckets: dict[int, list[tuple[float, float, float, float]]] = defaultdict(list)
+        for ts, (ah, al, hv, lv) in c1h.items():
+            if ah is None and al is None:
+                continue
+            hi = float(ah) if ah is not None else float(al)  # type: ignore[arg-type]
+            lo = float(al) if al is not None else float(ah)  # type: ignore[arg-type]
+            mid = (hi + lo) / 2.0
+            if mid <= 0:
+                continue
+            hr = int((ts // 3600) % 24)
+            buckets[hr].append((mid, lo, hi, float(hv + lv)))
+
+        if len(buckets) < 4:
+            return {}
+
+        hr_means: dict[int, tuple[float, float, float, float]] = {}
+        for hr, vals in buckets.items():
+            n = float(len(vals))
+            hr_means[hr] = (
+                sum(v[0] for v in vals) / n,
+                sum(v[1] for v in vals) / n,
+                sum(v[2] for v in vals) / n,
+                sum(v[3] for v in vals) / n,
+            )
+        overall_mid = sum(v[0] for v in hr_means.values()) / len(hr_means)
+        if overall_mid <= 0:
+            return {}
+        overall_vol = sum(v[3] for v in hr_means.values()) / len(hr_means)
+        return {
+            hr: (
+                ((vals[0] - overall_mid) / overall_mid) * 100.0,
+                ((vals[1] - overall_mid) / overall_mid) * 100.0,
+                ((vals[2] - overall_mid) / overall_mid) * 100.0,
+                (vals[3] / overall_vol) if overall_vol > 0 else 1.0,
+            )
+            for hr, vals in hr_means.items()
+        }
 
     def update_latest(self, prices: dict[int, dict[str, Any]]) -> None:
         self.latest.update(prices)

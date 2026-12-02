@@ -30,8 +30,9 @@ import { WatchRibbon } from './components/WatchRibbon';
 import { useMarketSocket } from './hooks/useMarketSocket';
 import { Market } from './pages/Market';
 import type { SettingsSubTab } from './pages/Settings';
-import type { MarketStatus, WatchlistItem } from './types';
+import type { MarketStatus, OvernightPicksResponse, WatchlistItem } from './types';
 import { formatGp, parseGpInput } from './utils/format';
+import { getTimezoneOffsetMinutes, resolveEffectiveTimezone } from './utils/timezone';
 
 const Arbitrage = lazy(() => import('./pages/Arbitrage').then((m) => ({ default: m.Arbitrage })));
 const Drops = lazy(() => import('./pages/Drops').then((m) => ({ default: m.Drops })));
@@ -83,6 +84,11 @@ export default function App() {
 
   const [members, setMembers] = useState(true);
   const [mlBoost, setMlBoost] = useState(true);
+  const [timezoneSetting, setTimezoneSetting] = useState('auto');
+  const [bedHour, setBedHour] = useState(23);
+  const [wakeHour, setWakeHour] = useState(7);
+  const [overnightPicksData, setOvernightPicksData] = useState<OvernightPicksResponse | null>(null);
+  const [overnightPickIds, setOvernightPickIds] = useState<Set<number>>(new Set());
 
   const [watchlistItems, setWatchlistItems] = useState<WatchlistItem[]>([]);
   const [starredIds, setStarredIds] = useState<Set<number>>(new Set());
@@ -168,6 +174,50 @@ export default function App() {
     }
   }, []);
 
+  const refreshOvernightPicks = useCallback(async () => {
+    try {
+      const res = await api.overnightPicks();
+      setOvernightPicksData(res);
+      setOvernightPickIds(new Set(res.picks.map((p) => p.item_id)));
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleUpdateSchedule = useCallback((next: { timezone?: string; bed_hour?: number; wake_hour?: number }) => {
+    if (next.timezone !== undefined) setTimezoneSetting(next.timezone);
+    if (next.bed_hour !== undefined) setBedHour(next.bed_hour);
+    if (next.wake_hour !== undefined) setWakeHour(next.wake_hour);
+    api.saveSettings(next).catch(() => {});
+  }, []);
+
+  const handleToggleOvernightPick = useCallback(
+    async (itemId: number) => {
+      try {
+        if (overnightPickIds.has(itemId)) {
+          const res = await api.removeOvernightPick(itemId);
+          setOvernightPicksData(res);
+          setOvernightPickIds(new Set(res.picks.map((p) => p.item_id)));
+        } else {
+          const tz = resolveEffectiveTimezone(timezoneSetting);
+          const tzOffsetMin = getTimezoneOffsetMinutes(tz);
+          const res = await api.upsertOvernightPick({
+            item_id: itemId,
+            tier: 'balanced',
+            bed_hour: bedHour,
+            wake_hour: wakeHour,
+            tz_offset_min: tzOffsetMin,
+          });
+          setOvernightPicksData(res);
+          setOvernightPickIds(new Set(res.picks.map((p) => p.item_id)));
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [overnightPickIds, timezoneSetting, bedHour, wakeHour],
+  );
+
   const handleManualRefresh = useCallback(async () => {
     if (refreshing) return;
     setRefreshing(true);
@@ -177,6 +227,7 @@ export default function App() {
       await Promise.all([
         api.refreshMarket().catch(() => {}),
         refreshWatchlist(),
+        refreshOvernightPicks(),
         refreshStatus(),
         minSpin,
       ]);
@@ -186,17 +237,21 @@ export default function App() {
     } finally {
       setRefreshing(false);
     }
-  }, [refreshing, refreshWatchlist, refreshStatus]);
+  }, [refreshing, refreshWatchlist, refreshOvernightPicks, refreshStatus]);
 
   useEffect(() => {
     if (!authenticated) return;
     api.settings().then((s) => {
       setCashStack(s.cash_stack);
       setMembers(s.members);
+      if (s.timezone) setTimezoneSetting(s.timezone);
+      if (typeof s.bed_hour === 'number') setBedHour(s.bed_hour);
+      if (typeof s.wake_hour === 'number') setWakeHour(s.wake_hour);
     });
     refreshStatus();
     refreshWatchlist();
-  }, [authenticated, refreshStatus, refreshWatchlist]);
+    refreshOvernightPicks();
+  }, [authenticated, refreshStatus, refreshWatchlist, refreshOvernightPicks]);
 
   useEffect(() => {
     if (!authenticated || status?.ready) return;
@@ -357,6 +412,11 @@ export default function App() {
                   )}
                   {n.icon}
                   <span className="text-[9px] font-medium leading-none">{n.shortLabel}</span>
+                  {n.key === 'overnight' && overnightPickIds.size > 0 && (
+                    <span className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-indigo-500 px-1 font-mono-num text-[9px] font-bold text-white shadow-[0_0_8px_rgba(99,102,241,0.85)]">
+                      {overnightPickIds.size}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -611,9 +671,11 @@ export default function App() {
                 itemId={selectedItemId}
                 backLabel={TAB_LABELS[activeTab]}
                 isStarred={starredIds.has(selectedItemId)}
+                isOvernightPick={overnightPickIds.has(selectedItemId)}
                 tickVersion={tickVersion}
                 onBack={closeItemPage}
                 onToggleStar={handleToggleWatch}
+                onToggleOvernightPick={handleToggleOvernightPick}
               />
             ) : (
               <>
@@ -652,6 +714,12 @@ export default function App() {
                     onToggleMlBoost={() => setMlBoost((b) => !b)}
                     starredIds={starredIds}
                     tickVersion={tickVersion}
+                    timezoneSetting={timezoneSetting}
+                    bedHour={bedHour}
+                    wakeHour={wakeHour}
+                    onUpdateSchedule={handleUpdateSchedule}
+                    picksData={overnightPicksData}
+                    onRefreshPicks={refreshOvernightPicks}
                     onToggleWatch={handleToggleWatch}
                     onOpenChart={openItemPage}
                     onOpenMlLab={() => {

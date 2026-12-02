@@ -543,3 +543,84 @@ def test_market_pulse_and_watchlist_sparkline():
     assert scan_res.status_code == 200
     scan_body = scan_res.json()
     assert "items" in scan_body and "ml_meta" in scan_body
+
+
+@pytest.mark.asyncio
+async def test_timezone_overnight_flight_plan_and_picks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "ov.db"))
+    monkeypatch.setenv("APP_PASSWORD", "")
+
+    from app.config import get_settings
+    from app.db.database import Database
+    from app.db.repository import Repository
+    from app.routers import market as market_router
+    from app.routers import settings as settings_router
+    from fastapi import FastAPI
+
+    get_settings.cache_clear()
+    cfg = get_settings()
+    db = Database(cfg.db_file)
+    await db.connect()
+    repo = Repository(db)
+    state = _build_sample_state()
+
+    # Inject a synthetic 24h UTC diurnal curve for Whip (4151):
+    # Cheap at 22:00 UTC (23:00 CET) and peaking at 08:00 UTC (09:00 CET morning!)
+    diurnal_whip = {}
+    for utc_h in range(24):
+        if utc_h in (21, 22, 23):
+            diurnal_whip[utc_h] = (-1.8, -2.2, -1.2, 1.1)
+        elif utc_h in (7, 8, 9):
+            diurnal_whip[utc_h] = (2.1, 1.5, 2.6, 1.3)
+        else:
+            diurnal_whip[utc_h] = (0.0, -0.3, 0.3, 1.0)
+    state.set_diurnal_30d({4151: diurnal_whip})
+    state.recompute_all_metrics()
+
+    app = FastAPI()
+    app.state.settings = cfg
+    app.state.db = db
+    app.state.repo = repo
+    app.state.market_state = state
+    app.include_router(market_router.router)
+    app.include_router(settings_router.router)
+    client = TestClient(app)
+
+    # Save sleep schedule in settings (UTC+1 / CET, bed 23:00, wake 07:00)
+    s_put = client.put("/api/settings", json={"timezone": "Europe/Berlin", "bed_hour": 23, "wake_hour": 7})
+    assert s_put.status_code == 200
+    assert s_put.json()["timezone"] == "Europe/Berlin"
+    assert s_put.json()["bed_hour"] == 23
+
+    # Fetch timezone-shifted Flight Plan for Whip (4151) in CET (+60 min)
+    item_res = client.get("/api/market/overnight/item/4151?bed_hour=23&wake_hour=7&tz_offset_min=60")
+    assert item_res.status_code == 200
+    body = item_res.json()
+    assert body["schedule"]["bed_hour"] == 23
+    assert body["schedule"]["wake_hour"] == 7
+    flip = body["flip"]
+    assert len(flip["hourly_curve"]) == 24
+    # Morning peak should land in 08:00..10:00 local CET (shifted +1h from 07:00..09:00 UTC)
+    assert flip["best_sell_hour_local"] in (8, 9, 10)
+    assert flip["sell_timing_bucket"] == "morning"
+    assert flip["diurnal_swing_pct"] > 2.5
+
+    # Verify 3-tier ladder ordering
+    t_safe = flip["tiers"]["safe"]
+    t_bal = flip["tiers"]["balanced"]
+    t_bold = flip["tiers"]["bold"]
+    assert t_bold["buy_price"] <= t_bal["buy_price"] <= t_safe["buy_price"]
+    assert t_safe["sell_price"] <= t_bal["sell_price"] <= t_bold["sell_price"]
+
+    # Tonight's Picks CRUD round-trip (including auto-plan quick pin)
+    p_add = client.post("/api/market/overnight/picks", json={"item_id": 4151, "tier": "balanced", "tz_offset_min": 60})
+    assert p_add.status_code == 200
+    assert p_add.json()["summary"]["count"] == 1
+    assert p_add.json()["picks"][0]["item_id"] == 4151
+
+    p_del = client.delete("/api/market/overnight/picks/4151")
+    assert p_del.status_code == 200
+    assert p_del.json()["summary"]["count"] == 0
+
+    await db.close()
+    get_settings.cache_clear()

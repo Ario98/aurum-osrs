@@ -673,8 +673,14 @@ class Repository:
             await self.db.conn.commit()
             return cur.rowcount or 0
 
-    async def compute_30d_hour_seasonality(self) -> dict[int, dict[int, float]]:
-        """Compute multi-week hour-of-day price bias (%) per item directly in SQLite."""
+    async def compute_30d_hourly_diurnal(self) -> dict[int, dict[int, tuple[float, float, float, float]]]:
+        """Compute 30-day hour-of-day UTC diurnal profiles per item directly in SQLite.
+
+        Returns:
+            item_id -> {utc_hour (0..23): (mid_bias_pct, low_bias_pct, high_bias_pct, vol_ratio)}
+            where biases are % deviation relative to the item's 24h mean mid price, and
+            vol_ratio is that hour's average total volume divided by the item's 24h average hourly volume.
+        """
         since_ts = int(time.time()) - 30 * 86400
         async with self.db.conn.execute(
             """
@@ -682,6 +688,9 @@ class Repository:
                 item_id,
                 (ts / 3600) % 24 AS hr,
                 AVG(COALESCE((avg_high + avg_low) / 2.0, avg_high, avg_low)) AS avg_mid,
+                AVG(COALESCE(avg_low, avg_high)) AS avg_low,
+                AVG(COALESCE(avg_high, avg_low)) AS avg_high,
+                AVG(COALESCE(high_vol, 0) + COALESCE(low_vol, 0)) AS avg_vol,
                 COUNT(*) AS cnt
             FROM candles_1h
             WHERE ts >= ? AND (avg_high IS NOT NULL OR avg_low IS NOT NULL)
@@ -692,23 +701,112 @@ class Repository:
         ) as cur:
             rows = await cur.fetchall()
 
-        per_item: dict[int, dict[int, float]] = {}
+        per_item: dict[int, dict[int, tuple[float, float, float, float]]] = {}
         for r in rows:
             if r[2] is None or float(r[2]) <= 0:
                 continue
-            per_item.setdefault(int(r[0]), {})[int(r[1])] = float(r[2])
+            mid = float(r[2])
+            lo = float(r[3]) if r[3] is not None and float(r[3]) > 0 else mid
+            hi = float(r[4]) if r[4] is not None and float(r[4]) > 0 else mid
+            vol = float(r[5]) if r[5] is not None and float(r[5]) > 0 else 0.0
+            per_item.setdefault(int(r[0]), {})[int(r[1])] = (mid, lo, hi, vol)
 
-        biases: dict[int, dict[int, float]] = {}
+        profiles: dict[int, dict[int, tuple[float, float, float, float]]] = {}
         for item_id, hr_map in per_item.items():
             if len(hr_map) < 6:
                 continue
-            overall = sum(hr_map.values()) / len(hr_map)
-            if overall <= 0:
+            overall_mid = sum(v[0] for v in hr_map.values()) / len(hr_map)
+            if overall_mid <= 0:
                 continue
-            biases[item_id] = {
-                hr: ((val - overall) / overall) * 100.0 for hr, val in hr_map.items()
+            overall_vol = sum(v[3] for v in hr_map.values()) / len(hr_map)
+            profiles[item_id] = {
+                hr: (
+                    ((vals[0] - overall_mid) / overall_mid) * 100.0,
+                    ((vals[1] - overall_mid) / overall_mid) * 100.0,
+                    ((vals[2] - overall_mid) / overall_mid) * 100.0,
+                    (vals[3] / overall_vol) if overall_vol > 0 else 1.0,
+                )
+                for hr, vals in hr_map.items()
             }
-        return biases
+        return profiles
+
+    async def compute_30d_hour_seasonality(self) -> dict[int, dict[int, float]]:
+        """Compute multi-week hour-of-day price bias (%) per item directly in SQLite."""
+        diurnal = await self.compute_30d_hourly_diurnal()
+        return {
+            item_id: {hr: vals[0] for hr, vals in hr_map.items()}
+            for item_id, hr_map in diurnal.items()
+        }
+
+    # ------------------------------------------------------------------
+    # Overnight Sleep Picks (Lightweight Per-Night Plan)
+    # ------------------------------------------------------------------
+    async def get_overnight_picks(self) -> list[dict[str, Any]]:
+        async with self.db.conn.execute(
+            "SELECT * FROM overnight_picks ORDER BY added_at ASC"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [dict(r) for r in rows]
+
+    async def upsert_overnight_pick(
+        self,
+        item_id: int,
+        item_name: str,
+        tier: str,
+        buy_price: int,
+        sell_price: int,
+        quantity: int,
+        best_sell_hour_local: Optional[int] = None,
+    ) -> dict[str, Any]:
+        now = int(time.time())
+        clean_tier = tier if tier in ("safe", "balanced", "bold") else "balanced"
+        async with self.db.write_lock:
+            await self.db.conn.execute(
+                """
+                INSERT INTO overnight_picks (
+                    item_id, item_name, tier, buy_price, sell_price, quantity, best_sell_hour_local, added_at
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(item_id) DO UPDATE SET
+                    item_name = excluded.item_name,
+                    tier = excluded.tier,
+                    buy_price = excluded.buy_price,
+                    sell_price = excluded.sell_price,
+                    quantity = excluded.quantity,
+                    best_sell_hour_local = excluded.best_sell_hour_local,
+                    added_at = excluded.added_at
+                """,
+                (
+                    int(item_id),
+                    item_name,
+                    clean_tier,
+                    int(buy_price),
+                    int(sell_price),
+                    int(quantity),
+                    int(best_sell_hour_local) if best_sell_hour_local is not None else None,
+                    now,
+                ),
+            )
+            await self.db.conn.commit()
+        async with self.db.conn.execute(
+            "SELECT * FROM overnight_picks WHERE item_id = ?", (int(item_id),)
+        ) as cur:
+            row = await cur.fetchone()
+        return dict(row) if row else {}
+
+    async def delete_overnight_pick(self, item_id: int) -> bool:
+        async with self.db.write_lock:
+            cur = await self.db.conn.execute(
+                "DELETE FROM overnight_picks WHERE item_id = ?", (int(item_id),)
+            )
+            await self.db.conn.commit()
+            return (cur.rowcount or 0) > 0
+
+    async def clear_overnight_picks(self) -> int:
+        async with self.db.write_lock:
+            cur = await self.db.conn.execute("DELETE FROM overnight_picks")
+            await self.db.conn.commit()
+            return int(cur.rowcount or 0)
 
     # ------------------------------------------------------------------
     # Personal Watchlist & Custom Price/Margin Alerts

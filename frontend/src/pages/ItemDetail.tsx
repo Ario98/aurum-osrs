@@ -7,6 +7,7 @@ import {
   Brain,
   Check,
   Copy,
+  Moon,
   RefreshCw,
   Ruler,
   ShieldCheck,
@@ -24,9 +25,11 @@ interface Props {
   itemId: number;
   backLabel: string;
   isStarred: boolean;
+  isOvernightPick?: boolean;
   tickVersion: number;
   onBack: () => void;
   onToggleStar: (item: { id: number; name: string; low?: number | null }) => Promise<void>;
+  onToggleOvernightPick?: (itemId: number) => Promise<void>;
 }
 
 type ChartWindow = 'live' | '24h' | '7d' | '30d' | '90d' | '1y';
@@ -341,9 +344,11 @@ export function ItemDetail({
   itemId,
   backLabel,
   isStarred,
+  isOvernightPick = false,
   tickVersion,
   onBack,
   onToggleStar,
+  onToggleOvernightPick,
 }: Props) {
   const [item, setItem] = useState<ItemMetrics | null>(null);
   const [loadingItem, setLoadingItem] = useState(true);
@@ -1474,6 +1479,26 @@ export function ItemDetail({
                   </span>
                 </div>
               </div>
+
+              {onToggleOvernightPick && (
+                <button
+                  type="button"
+                  onClick={() => onToggleOvernightPick(item.id)}
+                  title={
+                    isOvernightPick
+                      ? "Remove from Tonight's Overnight Picks"
+                      : "Pin into Tonight's Overnight Picks"
+                  }
+                  className={`flex items-center gap-1.5 rounded-xl border px-3 py-2.5 font-sans text-xs font-semibold transition ${
+                    isOvernightPick
+                      ? 'border-indigo-400/45 bg-indigo-500/18 text-indigo-200 hover:bg-indigo-500/25'
+                      : 'border-white/[0.1] bg-[#13131a] text-zinc-300 hover:border-indigo-400/40 hover:text-indigo-200'
+                  }`}
+                >
+                  <Moon className={`h-3.5 w-3.5 ${isOvernightPick ? 'fill-current' : ''}`} />
+                  <span>{isOvernightPick ? 'In Tonight' : 'Overnight'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
