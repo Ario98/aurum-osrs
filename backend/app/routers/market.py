@@ -237,11 +237,14 @@ async def market_scanner(
                 continue
 
         if preset == "top_flips" and not query_lower:
-            if m.net_margin <= 0 or m.vol_1h < 3 or m.vol_24h < 30 or m.safety_score < 45:
+            if m.net_margin <= 0 or m.vol_1h < 5 or m.vol_24h < 60 or m.safety_score < 50:
                 continue
-            if "QUEUE_LOCKED" in m.manipulation_flags:
+            if "QUEUE_LOCKED" in m.manipulation_flags or "MANIP_TRAP" in m.manipulation_flags:
                 continue
-            if max(m.fast_flip_score, m.overnight_score, m.alch_floor_score) < 18:
+            hourly_gp = (m.mid_price or m.low or 0) * m.vol_1h
+            if hourly_gp < 250_000 or m.max_profit_per_limit < 20_000:
+                continue
+            if max(m.fast_flip_score, m.overnight_score, m.alch_floor_score) < 22:
                 continue
         elif preset == "fast_flip":
             if m.fast_flip_score < 20 or "QUEUE_LOCKED" in m.manipulation_flags:
@@ -369,10 +372,20 @@ async def get_market_drops(
         drop_mag = abs(m.dump_drop_pct) if m.dump_drop_pct < 0 else 0.0
         if drop_mag < min_drop_pct:
             continue
-        if m.vol_24h < min_vol_24h or m.vol_1h < 2:
-            continue
-        if "QUEUE_LOCKED" in m.manipulation_flags:
-            continue
+        if not query_lower:
+            # Filter out 1-gp fat-finger fills and illiquid junk (e.g. Brass key / Greenman's ale)
+            if m.low < 50 or drop_mag > 60.0:
+                continue
+            if m.vol_24h < max(100, min_vol_24h) or m.vol_1h < 5 or m.safety_score < 45:
+                continue
+            hourly_gp_vol = m.dump_baseline_vwap * m.vol_1h
+            if hourly_gp_vol < 300_000:
+                continue
+            if "QUEUE_LOCKED" in m.manipulation_flags or "MANIP_TRAP" in m.manipulation_flags:
+                continue
+        else:
+            if m.vol_24h < min_vol_24h:
+                continue
 
         fr = m.dump_freshness or "STALE"
         if fr == "FRESH":
