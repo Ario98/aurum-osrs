@@ -690,7 +690,6 @@ export default function App() {
               <>
                 {activeTab === 'command' && (
                   <CommandCenter
-                    cashStack={cashStack}
                     members={members}
                     tickVersion={tickVersion}
                     mode={mode}
@@ -700,7 +699,6 @@ export default function App() {
                     tradeData={tradeData}
                     starredIds={starredIds}
                     loading={loadingTrades}
-                    onRefresh={handleManualRefresh}
                     onToggleWatch={handleToggleWatch}
                     onOpenChart={openItemPage}
                     onOpenMlLab={() => {

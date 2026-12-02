@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Brain, ChevronDown, ChevronUp, Flame, Star, TrendingUp, Zap } from 'lucide-react';
+import { Activity, Brain, Flame, Star, TrendingUp, X, Zap } from 'lucide-react';
 import { api } from '../api/client';
 import type { MarketPulseItem, MarketPulseResponse } from '../types';
 import { formatGp, formatSignedGp, wikiIconUrl } from '../utils/format';
@@ -12,6 +12,7 @@ interface Props {
   starredIds: Set<number>;
   onToggleWatch: (item: { id: number; name: string; low?: number | null }) => Promise<void>;
   onOpenChart: (itemId: number) => void;
+  onClose?: () => void;
 }
 
 const PULSE_TABS: { key: PulseTab; label: string; desc: string }[] = [
@@ -20,10 +21,9 @@ const PULSE_TABS: { key: PulseTab; label: string; desc: string }[] = [
   { key: 'buying_pressure', label: 'Buying Surge', desc: 'Strongest instant-buy pressure (OFI)' },
 ];
 
-export function MarketPulseStrip({ members, tickVersion, starredIds, onToggleWatch, onOpenChart }: Props) {
+export function MarketPulseStrip({ members, tickVersion, starredIds, onToggleWatch, onOpenChart, onClose }: Props) {
   const [tab, setTab] = useState<PulseTab>('volume_spikes');
   const [pulse, setPulse] = useState<MarketPulseResponse | null>(null);
-  const [collapsed, setCollapsed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -57,10 +57,7 @@ export function MarketPulseStrip({ members, tickVersion, starredIds, onToggleWat
                 <button
                   key={t.key}
                   type="button"
-                  onClick={() => {
-                    setTab(t.key);
-                    if (collapsed) setCollapsed(false);
-                  }}
+                  onClick={() => setTab(t.key)}
                   title={t.desc}
                   className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 text-[11px] font-semibold transition ${
                     active ? 'bg-white/[0.11] text-white' : 'text-zinc-500 hover:text-zinc-200'
@@ -79,18 +76,20 @@ export function MarketPulseStrip({ members, tickVersion, starredIds, onToggleWat
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setCollapsed((c) => !c)}
-          className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0d0d13] px-2 py-1 text-[10px] font-semibold text-zinc-400 hover:text-zinc-100 transition"
-        >
-          {collapsed ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
-          <span>{collapsed ? 'Show' : 'Hide'}</span>
-        </button>
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#0d0d13] px-2 py-1 text-[10px] font-semibold text-zinc-400 hover:text-zinc-100 transition"
+            title="Close Market Pulse"
+          >
+            <X className="h-3 w-3" />
+            <span>Close</span>
+          </button>
+        )}
       </div>
 
-      {!collapsed && (
-        <div className="mt-2.5">
+      <div className="mt-2.5">
           {activeItems.length === 0 ? (
             <div className="py-2 text-[11px] text-zinc-500">
               No high-confidence anomalies detected in this feed right now — scanning 4,600+ GE items live.
@@ -168,7 +167,6 @@ export function MarketPulseStrip({ members, tickVersion, starredIds, onToggleWat
             </div>
           )}
         </div>
-      )}
     </div>
   );
 }
