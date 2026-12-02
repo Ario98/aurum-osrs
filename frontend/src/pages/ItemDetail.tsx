@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { createChart, ColorType, LineStyle, LineType, type ISeriesApi } from 'lightweight-charts';
 import {
   AlertTriangle,
@@ -111,76 +111,105 @@ function formatAxisGp(val: number): string {
   return `${(val / 1_000_000_000).toFixed(2)}B`;
 }
 
-/** Crisp SVG Radial Progress Gauge for 30m / 4h / 12h AI Odds */
+/** Flagship SVG Gradient Radial Gauge for 30m / 4h / 12h AI Flip Odds */
 function HorizonRing({
   label,
+  sublabel,
   prob,
   roi,
   targetPrice,
+  featured = false,
   copied,
   onCopy,
   tooltip,
 }: {
   label: string;
+  sublabel: string;
   prob: number | null | undefined;
   roi: number | null | undefined;
   targetPrice: number | null | undefined;
+  featured?: boolean;
   copied: boolean;
   onCopy: () => void;
   tooltip: string;
 }) {
+  const uid = useId().replace(/:/g, '');
+  const gradId = `aiRing-${uid}`;
   const pct = prob !== null && prob !== undefined ? Math.max(0, Math.min(100, prob)) : null;
-  const radius = 26;
+  const radius = 25;
   const circ = 2 * Math.PI * radius;
   const dashOffset = pct !== null ? circ * (1 - pct / 100) : circ;
 
-  const strokeColor =
+  const [cStart, cEnd, glowDrop, textColor] =
     pct === null
-      ? '#3f3f46'
+      ? ['#3f3f46', '#52525b', '', 'text-zinc-500']
       : pct >= 70
-        ? '#22d3ee'
+        ? ['#22d3ee', '#34d399', 'drop-shadow-[0_0_7px_rgba(34,211,238,0.45)]', 'text-cyan-200']
         : pct >= 55
-          ? '#fbbf24'
-          : '#fb7185';
-  const textColor =
-    pct === null
-      ? 'text-zinc-500'
-      : pct >= 70
-        ? 'text-cyan-300'
-        : pct >= 55
-          ? 'text-amber-300'
-          : 'text-rose-400';
+          ? ['#fbbf24', '#fde68a', 'drop-shadow-[0_0_6px_rgba(251,191,36,0.35)]', 'text-amber-200']
+          : ['#fb7185', '#f43f5e', 'drop-shadow-[0_0_6px_rgba(251,113,133,0.35)]', 'text-rose-300'];
 
   return (
-    <div className="flex flex-col items-center rounded-xl border border-white/[0.06] bg-[#060609] px-2.5 py-3 text-center">
-      <div className="flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-        <span>{label}</span>
-        <InfoTooltip title={`${label} AI Prediction`} text={tooltip} />
-      </div>
+    <div
+      className={`relative flex flex-col items-center rounded-xl border px-2 py-2.5 text-center transition ${
+        featured
+          ? 'border-cyan-400/30 bg-gradient-to-b from-cyan-400/[0.09] via-[#070b12] to-[#06070c] shadow-[inset_0_1px_0_rgba(34,211,238,0.25)]'
+          : 'border-white/[0.06] bg-[#06070c]/85 hover:border-white/[0.12]'
+      }`}
+    >
+      {featured && (
+        <span className="absolute -top-2 rounded-full border border-cyan-400/40 bg-[#08131c] px-1.5 py-[1px] text-[8px] font-bold uppercase tracking-widest text-cyan-300">
+          Best
+        </span>
+      )}
 
-      <div className="relative mt-2 flex h-16 w-16 items-center justify-center">
-        <svg className="h-16 w-16 -rotate-90" viewBox="0 0 64 64">
-          <circle cx="32" cy="32" r={radius} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="5" />
+      <div className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-zinc-200">
+        <span>{label}</span>
+        <InfoTooltip title={`${label} · ${sublabel}`} text={tooltip} />
+      </div>
+      <div className="text-[9px] text-zinc-500">{sublabel}</div>
+
+      <div className="relative mt-1.5 flex h-[68px] w-[68px] items-center justify-center">
+        <svg className="h-[68px] w-[68px] -rotate-90 overflow-visible" viewBox="0 0 68 68">
+          <defs>
+            <linearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor={cStart} />
+              <stop offset="100%" stopColor={cEnd} />
+            </linearGradient>
+          </defs>
+          {/* Precision outer micro-tick orbit */}
           <circle
-            cx="32"
-            cy="32"
+            cx="34"
+            cy="34"
+            r={30}
+            fill="none"
+            stroke="rgba(255,255,255,0.08)"
+            strokeWidth="1"
+            strokeDasharray="1.5 4.5"
+          />
+          {/* Base track */}
+          <circle cx="34" cy="34" r={radius} fill="none" stroke="rgba(255,255,255,0.07)" strokeWidth="4.5" />
+          {/* Luminous gradient arc */}
+          <circle
+            cx="34"
+            cy="34"
             r={radius}
             fill="none"
-            stroke={strokeColor}
-            strokeWidth="5"
+            stroke={`url(#${gradId})`}
+            strokeWidth="4.5"
             strokeLinecap="round"
             strokeDasharray={circ}
             strokeDashoffset={dashOffset}
-            className="transition-all duration-500"
+            className={`transition-all duration-700 ${glowDrop}`}
           />
         </svg>
         <div className="absolute inset-0 flex flex-col items-center justify-center font-mono-num">
-          <span className={`text-sm font-extrabold leading-none ${textColor}`}>
+          <span className={`text-[15px] font-extrabold leading-none tracking-tight ${textColor}`}>
             {pct !== null ? `${Math.round(pct)}%` : '—'}
           </span>
           {roi !== null && roi !== undefined && (
             <span
-              className={`mt-0.5 text-[9.5px] font-semibold ${
+              className={`mt-0.5 text-[9.5px] font-bold ${
                 roi >= 0.25 ? 'text-emerald-400' : roi < 0 ? 'text-rose-400' : 'text-zinc-400'
               }`}
             >
@@ -196,13 +225,17 @@ function HorizonRing({
           type="button"
           onClick={onCopy}
           title={`Click to copy ${label} AI sell target (${formatGp(targetPrice)} gp)`}
-          className="mt-2 inline-flex items-center gap-1 rounded-md border border-white/[0.07] bg-white/[0.03] px-2 py-0.5 font-mono-num text-[10.5px] font-semibold text-zinc-200 transition hover:border-cyan-400/40 hover:text-cyan-200"
+          className={`mt-1.5 inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 font-mono-num text-[10.5px] font-semibold transition ${
+            featured
+              ? 'border-cyan-400/30 bg-cyan-500/10 text-cyan-100 hover:border-cyan-300/60 hover:bg-cyan-500/20'
+              : 'border-white/[0.08] bg-white/[0.03] text-zinc-200 hover:border-cyan-400/40 hover:text-cyan-200'
+          }`}
         >
           <span>{formatGp(targetPrice, true)}</span>
-          {copied ? <Check className="h-2.5 w-2.5 text-emerald-400" /> : <Copy className="h-2.5 w-2.5 text-zinc-500" />}
+          {copied ? <Check className="h-2.5 w-2.5 text-emerald-400" /> : <Copy className="h-2.5 w-2.5 opacity-60" />}
         </button>
       ) : (
-        <span className="mt-2 text-[10px] text-zinc-600">Thin tape</span>
+        <span className="mt-1.5 text-[9.5px] text-zinc-600">Thin tape</span>
       )}
     </div>
   );
@@ -335,6 +368,11 @@ export function ItemDetail({
   const chartFrameRef = useRef<HTMLDivElement | null>(null);
   const priceContainerRef = useRef<HTMLDivElement | null>(null);
   const volContainerRef = useRef<HTMLDivElement | null>(null);
+  const aiNode1Ref = useRef<HTMLDivElement | null>(null);
+  const aiPill1Ref = useRef<HTMLDivElement | null>(null);
+  const aiNode2Ref = useRef<HTMLDivElement | null>(null);
+  const aiPill2Ref = useRef<HTMLDivElement | null>(null);
+  const updateAiOverlayRef = useRef<(() => void) | null>(null);
   const preserveAnchorTsRef = useRef<number | null>(null);
   const preserveSpanSecRef = useRef<number | null>(null);
   const preserveLogicalRangeRef = useRef<{ from: number; to: number } | null>(null);
@@ -470,6 +508,7 @@ export function ItemDetail({
         // disposed
       }
     }
+    window.requestAnimationFrame(() => updateAiOverlayRef.current?.());
   }, [item?.high, item?.low, chartWindow]);
 
   // Clean Synchronized Two-Pane Chart (3 crisp lines by default: Ask, Bid, AI Forecast)
@@ -513,7 +552,7 @@ export function ItemDetail({
       rightPriceScale: {
         borderVisible: false,
         minimumWidth: 76,
-        scaleMargins: { top: 0.12, bottom: 0.10 },
+        scaleMargins: { top: 0.14, bottom: 0.12 },
       },
     };
 
@@ -567,6 +606,18 @@ export function ItemDetail({
     const lastHigh = highData.length > 0 ? highData[highData.length - 1].value : item?.high || 0;
     const lastLow = lowData.length > 0 ? lowData[lowData.length - 1].value : item?.low || lastHigh;
 
+    // Default visible historical bar count (used to space the AI forecast zone proportionally)
+    const initFromTs = lastTs - WINDOW_SECONDS[chartWindow];
+    let defaultStartIdx = 0;
+    if (chartWindow !== '1y') {
+      const found = points.findIndex((p) => p.timestamp >= initFromTs);
+      defaultStartIdx = found >= 0 ? found : 0;
+    }
+    if (points.length - defaultStartIdx < 20 && points.length > 20) {
+      defaultStartIdx = Math.max(0, points.length - 20);
+    }
+    const visHistBars = Math.max(24, points.length - defaultStartIdx);
+
     // Context-aware AI forward trajectory:
     // LIVE (5m): Now -> +30m -> +4h  |  24H / 7D: Now -> +4h -> +12h
     const isShortView = chartWindow === 'live';
@@ -595,7 +646,6 @@ export function ItemDetail({
     const bLo2 = isShortView && hasShort30 ? (ml?.band_low_4h || target2) : (ml?.band_low_12h || target2);
     const aiTitle = isShortView && hasShort30 ? 'AI +4h' : 'AI +12h';
 
-    const initFromTs = lastTs - WINDOW_SECONDS[chartWindow];
     const recentPts = chartWindow === '1y' ? points : points.filter((p) => p.timestamp >= initFromTs);
     const refPts = recentPts.length >= 2 ? recentPts : points;
     const refPrices: number[] = [];
@@ -629,7 +679,7 @@ export function ItemDetail({
         if (p.avgLowPrice !== null) visPrices.push(p.avgLowPrice);
       }
       if (useForwardCone && target2 > 0 && (!vis || vis.to >= points.length - 2)) {
-        visPrices.push(target1, target2, bHi2, bLo2);
+        visPrices.push(target1, target2, bHi1, bLo1, bHi2, bLo2);
       }
       if (visPrices.length === 0) return null;
       visPrices.sort((a, b) => a - b);
@@ -688,13 +738,66 @@ export function ItemDetail({
     lowSeriesRef.current = lowSeries;
     lastCandleTsRef.current = lastTs;
 
-    // Line 3: Modern Glowing Cyan AI Forecast Trajectory + Crisp Endpoint Milestone Dots
-    if (useForwardCone && lastHigh > 0 && target2 > 0) {
+    // Line 3: Smooth Proportionally-Spaced AI Forecast Trajectory + Non-Overlapping Overlay Nodes
+    const showForwardCone = useForwardCone && lastHigh > 0 && target2 > 0;
+    const futureTimes: number[] = [];
+    let actualTStep1 = tStep1;
+    let actualTStep2 = tStep2;
+    let padRight = 2;
+    let aiPathSeries: ISeriesApi<'Line'> | null = null;
+
+    if (aiNode1Ref.current) aiNode1Ref.current.style.opacity = '0';
+    if (aiNode2Ref.current) aiNode2Ref.current.style.opacity = '0';
+
+    if (showForwardCone) {
+      const n1 = Math.max(7, Math.round(visHistBars * 0.085));
+      const n2 = Math.max(9, Math.round(visHistBars * 0.105));
+      padRight = Math.max(5, Math.round(visHistBars * 0.055));
+
+      const hi1 = Math.max(bHi1, target1);
+      const lo1 = Math.min(bLo1, target1);
+      const hi2 = Math.max(bHi2, target2);
+      const lo2 = Math.min(bLo2, target2);
+
+      const futureAi: { time: never; value: number }[] = [{ time: lastTs as never, value: lastHigh }];
+      const futureUpper: { time: never; value: number }[] = [{ time: lastTs as never, value: lastHigh }];
+      const futureLower: { time: never; value: number }[] = [{ time: lastTs as never, value: lastLow }];
+
+      let prevTs = lastTs;
+      const appendSmoothSegment = (
+        tStart: number,
+        tEnd: number,
+        steps: number,
+        v0: number,
+        v1: number,
+        u0: number,
+        u1: number,
+        l0: number,
+        l1: number,
+      ) => {
+        for (let k = 1; k <= steps; k++) {
+          const frac = k / steps;
+          const ease = frac * frac * (3 - 2 * frac);
+          const ts =
+            k === steps ? Math.max(prevTs + 1, tEnd) : Math.max(prevTs + 1, Math.round(tStart + (tEnd - tStart) * frac));
+          prevTs = ts;
+          futureTimes.push(ts);
+          futureAi.push({ time: ts as never, value: v0 + (v1 - v0) * ease });
+          futureUpper.push({ time: ts as never, value: u0 + (u1 - u0) * ease });
+          futureLower.push({ time: ts as never, value: l0 + (l1 - l0) * ease });
+        }
+      };
+
+      appendSmoothSegment(lastTs, tStep1, n1, lastHigh, target1, lastHigh, hi1, lastLow, lo1);
+      actualTStep1 = prevTs;
+      appendSmoothSegment(actualTStep1, tStep2, n2, target1, target2, hi1, hi2, lo1, lo2);
+      actualTStep2 = prevTs;
+
       const coneUpper = priceChart.addLineSeries({
-        color: 'rgba(34, 211, 238, 0.24)',
+        color: 'rgba(34, 211, 238, 0.22)',
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
-        lineType: LineType.Curved,
+        lineType: LineType.Simple,
         priceFormat,
         autoscaleInfoProvider: () => null,
         lastValueVisible: false,
@@ -702,66 +805,40 @@ export function ItemDetail({
         crosshairMarkerVisible: false,
       });
       const coneLower = priceChart.addLineSeries({
-        color: 'rgba(34, 211, 238, 0.24)',
+        color: 'rgba(34, 211, 238, 0.22)',
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
-        lineType: LineType.Curved,
+        lineType: LineType.Simple,
         priceFormat,
         autoscaleInfoProvider: () => null,
         lastValueVisible: false,
         priceLineVisible: false,
         crosshairMarkerVisible: false,
       });
-      const aiPath = priceChart.addLineSeries({
+      aiPathSeries = priceChart.addLineSeries({
         color: '#22d3ee',
         lineWidth: 2,
         lineStyle: LineStyle.LargeDashed,
-        lineType: LineType.Curved,
+        lineType: LineType.Simple,
         priceFormat,
         autoscaleInfoProvider: () => null,
         title: aiTitle,
-        priceLineVisible: true,
-        priceLineColor: 'rgba(34, 211, 238, 0.32)',
+        priceLineVisible: false,
+        lastValueVisible: true,
         crosshairMarkerRadius: 5,
         crosshairMarkerBorderColor: '#07070c',
         crosshairMarkerBorderWidth: 2,
         crosshairMarkerBackgroundColor: '#22d3ee',
       });
 
-      coneUpper.setData([
-        { time: lastTs as never, value: lastHigh },
-        { time: tStep1 as never, value: Math.max(bHi1, target1) },
-        { time: tStep2 as never, value: Math.max(bHi2, target2) },
-      ]);
-      coneLower.setData([
-        { time: lastTs as never, value: lastLow },
-        { time: tStep1 as never, value: Math.min(bLo1, target1) },
-        { time: tStep2 as never, value: Math.min(bLo2, target2) },
-      ]);
-      aiPath.setData([
-        { time: lastTs as never, value: lastHigh },
-        { time: tStep1 as never, value: target1 },
-        { time: tStep2 as never, value: target2 },
-      ]);
+      coneUpper.setData(futureUpper);
+      coneLower.setData(futureLower);
+      aiPathSeries.setData(futureAi);
 
       const lbl1 = isShortView && hasShort30 ? `+30m · ${formatAxisGp(target1)}` : `+4h · ${formatAxisGp(target1)}`;
       const lbl2 = isShortView && hasShort30 ? `+4h · ${formatAxisGp(target2)}` : `+12h · ${formatAxisGp(target2)}`;
-      aiPath.setMarkers([
-        {
-          time: tStep1 as never,
-          position: 'aboveBar',
-          color: '#38bdf8',
-          shape: 'circle',
-          text: lbl1,
-        },
-        {
-          time: tStep2 as never,
-          position: 'aboveBar',
-          color: '#22d3ee',
-          shape: 'circle',
-          text: lbl2,
-        },
-      ]);
+      if (aiPill1Ref.current) aiPill1Ref.current.textContent = lbl1;
+      if (aiPill2Ref.current) aiPill2Ref.current.textContent = lbl2;
     } else if (showAiForecast && ml?.target_12h_price) {
       highSeries.createPriceLine({
         price: ml.target_12h_price,
@@ -835,12 +912,11 @@ export function ItemDetail({
     }
 
     // Synchronized Lower Pane: Volume + Net Flow (CVD) OR Pressure (OFI)
-    const futurePadding = useForwardCone
-      ? [
-          { time: tStep1 as never, value: 0, color: 'rgba(0,0,0,0)' },
-          { time: tStep2 as never, value: 0, color: 'rgba(0,0,0,0)' },
-        ]
-      : [];
+    const futurePadding = futureTimes.map((t) => ({
+      time: t as never,
+      value: 0,
+      color: 'rgba(0,0,0,0)',
+    }));
 
     if (lowerMode === 'volume_cvd') {
       const avgTotVol =
@@ -953,23 +1029,124 @@ export function ItemDetail({
     }
 
     // Continuous viewport zoom
-    const coneBars = useForwardCone && lastHigh > 0 && target2 > 0 ? 2 : 0;
-    const rightEdge = points.length - 1 + coneBars + 1.5;
+    const coneBars = futureTimes.length;
+    const rightEdge = points.length - 1 + coneBars + padRight;
+    const scrollBackMargin = Math.max(4, padRight * 0.75);
+
+    // 60fps direct-DOM overlay positioning for AI milestone dots + frosted obsidian pills
+    let overlayRaf = 0;
+    const updateAiOverlay = () => {
+      overlayRaf = 0;
+      const n1El = aiNode1Ref.current;
+      const p1El = aiPill1Ref.current;
+      const n2El = aiNode2Ref.current;
+      const p2El = aiPill2Ref.current;
+      if (!n1El || !p1El || !n2El || !p2El) return;
+
+      if (!showForwardCone || !aiPathSeries || !priceContainerRef.current) {
+        n1El.style.opacity = '0';
+        n2El.style.opacity = '0';
+        return;
+      }
+
+      const containerW = priceContainerRef.current.clientWidth;
+      const plotW = Math.max(80, containerW - 78);
+      const x1 = priceChart.timeScale().timeToCoordinate(actualTStep1 as never);
+      const y1 = aiPathSeries.priceToCoordinate(target1);
+      const x2 = priceChart.timeScale().timeToCoordinate(actualTStep2 as never);
+      const y2 = aiPathSeries.priceToCoordinate(target2);
+
+      const vis1 =
+        x1 !== null && y1 !== null && x1 >= 10 && x1 <= plotW - 10 && y1 >= 6 && y1 <= priceHeight - 6;
+      const vis2 =
+        x2 !== null && y2 !== null && x2 >= 10 && x2 <= plotW - 10 && y2 >= 6 && y2 <= priceHeight - 6;
+
+      // Smart slope-aware vertical placement so pills sit OUTSIDE the AI trajectory & cone
+      let place1: 'above' | 'below' = 'above';
+      let place2: 'above' | 'below' = 'below';
+      if (y1 !== null && y2 !== null) {
+        if (y2 < y1 - 4) {
+          // Rising AI path: Step 1 pill below curve, Step 2 pill above peak
+          place1 = 'below';
+          place2 = 'above';
+        } else if (y2 > y1 + 4) {
+          // Falling AI path: Step 1 pill above curve, Step 2 pill below trough
+          place1 = 'above';
+          place2 = 'below';
+        } else {
+          // Flat AI path: stagger cleanly opposite each other
+          place1 = 'above';
+          place2 = 'below';
+        }
+      }
+      if (y1 !== null) {
+        if (y1 < 42) place1 = 'below';
+        else if (y1 > priceHeight - 42) place1 = 'above';
+      }
+      if (y2 !== null) {
+        if (y2 < 42) place2 = 'below';
+        else if (y2 > priceHeight - 42) place2 = 'above';
+      }
+
+      const positionNode = (
+        nodeEl: HTMLDivElement,
+        pillEl: HTMLDivElement,
+        x: number,
+        y: number,
+        place: 'above' | 'below',
+      ) => {
+        nodeEl.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%)`;
+        nodeEl.style.opacity = '1';
+        pillEl.style.opacity = '1';
+        if (place === 'above') {
+          pillEl.style.bottom = '18px';
+          pillEl.style.top = 'auto';
+        } else {
+          pillEl.style.top = '18px';
+          pillEl.style.bottom = 'auto';
+        }
+        const pw = pillEl.offsetWidth || 86;
+        const half = pw / 2;
+        let dx = 0;
+        if (x + half > plotW - 8) dx = plotW - 8 - (x + half);
+        else if (x - half < 8) dx = 8 - (x - half);
+        pillEl.style.transform = `translateX(calc(-50% + ${Math.round(dx)}px))`;
+        return {
+          left: x - half + dx,
+          right: x + half + dx,
+          top: place === 'above' ? y - 34 : y + 14,
+          bottom: place === 'above' ? y - 14 : y + 34,
+        };
+      };
+
+      const rect1 = vis1 && x1 !== null && y1 !== null ? positionNode(n1El, p1El, x1, y1, place1) : null;
+      const rect2 = vis2 && x2 !== null && y2 !== null ? positionNode(n2El, p2El, x2, y2, place2) : null;
+
+      if (!rect1) n1El.style.opacity = '0';
+      if (!rect2) n2El.style.opacity = '0';
+
+      // Final hard collision guard when zoomed extremely far out on narrow viewports
+      if (rect1 && rect2) {
+        const overlapX = rect1.left < rect2.right + 6 && rect1.right + 6 > rect2.left;
+        const overlapY = rect1.top < rect2.bottom + 4 && rect1.bottom + 4 > rect2.top;
+        if (overlapX && overlapY) {
+          p1El.style.opacity = '0';
+        }
+      }
+    };
+
+    const scheduleAiOverlay = () => {
+      if (overlayRaf) return;
+      overlayRaf = window.requestAnimationFrame(updateAiOverlay);
+    };
+    updateAiOverlayRef.current = scheduleAiOverlay;
 
     const applyDefaultViewport = () => {
-      const targetFromTs = lastTs - WINDOW_SECONDS[chartWindow];
-      let startIdx = 0;
-      if (chartWindow !== '1y') {
-        const found = points.findIndex((p) => p.timestamp >= targetFromTs);
-        startIdx = found >= 0 ? found : 0;
-      }
-      if (points.length - startIdx < 20 && points.length > 20) {
-        startIdx = Math.max(0, points.length - 20);
-      }
-      const range = { from: startIdx, to: rightEdge };
+      const range = { from: defaultStartIdx, to: rightEdge };
       priceChart.timeScale().setVisibleLogicalRange(range);
       volChart.timeScale().setVisibleLogicalRange(range);
       setIsScrolledBack(false);
+      scheduleAiOverlay();
     };
     resetViewFnRef.current = applyDefaultViewport;
 
@@ -983,7 +1160,7 @@ export function ItemDetail({
       preserveLogicalRangeRef.current = null;
       priceChart.timeScale().setVisibleLogicalRange(saved);
       volChart.timeScale().setVisibleLogicalRange(saved);
-      setIsScrolledBack(saved.to < rightEdge - 4);
+      setIsScrolledBack(saved.to < rightEdge - scrollBackMargin);
     } else if (preserveAnchorTsRef.current !== null && points.length > 2) {
       const anchorTs = preserveAnchorTsRef.current;
       const prevSpan = preserveSpanSecRef.current || WINDOW_SECONDS[chartWindow];
@@ -1005,10 +1182,16 @@ export function ItemDetail({
       const range = { from: fromIdx, to: toIdx };
       priceChart.timeScale().setVisibleLogicalRange(range);
       volChart.timeScale().setVisibleLogicalRange(range);
-      setIsScrolledBack(toIdx < rightEdge - 4);
+      setIsScrolledBack(toIdx < rightEdge - scrollBackMargin);
     } else {
       applyDefaultViewport();
     }
+
+    // Two animation frames ensure lightweight-charts completes initial Y-axis autoscale
+    const initRaf1 = window.requestAnimationFrame(() => {
+      scheduleAiOverlay();
+      window.requestAnimationFrame(scheduleAiOverlay);
+    });
 
     let syncingRange = false;
     const handleRangeUpdate = (source: 'price' | 'vol', range: { from: number; to: number } | null) => {
@@ -1021,7 +1204,8 @@ export function ItemDetail({
       }
       syncingRange = false;
 
-      setIsScrolledBack(range.to < rightEdge - 4);
+      setIsScrolledBack(range.to < rightEdge - scrollBackMargin);
+      scheduleAiOverlay();
 
       if (userReadyForExtend && range.from < -1.5 && points.length > 10) {
         const nextSpec = NEXT_DEEPER_WINDOW[chartWindow];
@@ -1079,11 +1263,18 @@ export function ItemDetail({
       }
     });
 
+    const priceEl = priceContainerRef.current;
+    const handleAxisInteract = () => scheduleAiOverlay();
+    priceEl.addEventListener('pointermove', handleAxisInteract, { passive: true });
+    priceEl.addEventListener('pointerup', handleAxisInteract, { passive: true });
+    priceEl.addEventListener('wheel', handleAxisInteract, { passive: true });
+
     const resizeCharts = () => {
       const w = priceContainerRef.current?.clientWidth || 0;
       if (w > 0) {
         priceChart.applyOptions({ width: w });
         volChart.applyOptions({ width: w });
+        scheduleAiOverlay();
       }
     };
     const ro = new ResizeObserver(resizeCharts);
@@ -1092,6 +1283,14 @@ export function ItemDetail({
 
     return () => {
       window.clearTimeout(readyTimer);
+      window.cancelAnimationFrame(initRaf1);
+      if (overlayRaf) window.cancelAnimationFrame(overlayRaf);
+      updateAiOverlayRef.current = null;
+      if (aiNode1Ref.current) aiNode1Ref.current.style.opacity = '0';
+      if (aiNode2Ref.current) aiNode2Ref.current.style.opacity = '0';
+      priceEl.removeEventListener('pointermove', handleAxisInteract);
+      priceEl.removeEventListener('pointerup', handleAxisInteract);
+      priceEl.removeEventListener('wheel', handleAxisInteract);
       highSeriesRef.current = null;
       lowSeriesRef.current = null;
       ro.disconnect();
@@ -1113,7 +1312,11 @@ export function ItemDetail({
     item?.suggested_buy,
     item?.is_tax_exempt,
     item?.ml?.target_30m_price,
+    item?.ml?.band_high_30m,
+    item?.ml?.band_low_30m,
     item?.ml?.target_4h_price,
+    item?.ml?.band_high_4h,
+    item?.ml?.band_low_4h,
     item?.ml?.target_12h_price,
     item?.ml?.band_high_12h,
     item?.ml?.band_low_12h,
@@ -1520,6 +1723,34 @@ export function ItemDetail({
                   </button>
                 </div>
               )}
+              {/* Non-overlapping AI forecast milestone nodes + frosted obsidian pills */}
+              <div
+                className="pointer-events-none absolute inset-0 z-10 overflow-hidden"
+                aria-hidden="true"
+              >
+                <div
+                  ref={aiNode1Ref}
+                  style={{ opacity: 0, left: 0, top: 0 }}
+                  className="absolute will-change-transform transition-opacity duration-150"
+                >
+                  <span className="block h-2.5 w-2.5 rounded-full bg-sky-300 ring-2 ring-[#07070c] shadow-[0_0_10px_rgba(56,189,248,0.95)]" />
+                  <div
+                    ref={aiPill1Ref}
+                    className="absolute left-1/2 whitespace-nowrap rounded-full border border-sky-400/40 bg-[#080c14]/95 px-2 py-0.5 font-mono-num text-[10px] font-bold text-sky-200 shadow-[0_4px_14px_rgba(0,0,0,0.65)] backdrop-blur-sm transition-opacity duration-150"
+                  />
+                </div>
+                <div
+                  ref={aiNode2Ref}
+                  style={{ opacity: 0, left: 0, top: 0 }}
+                  className="absolute will-change-transform transition-opacity duration-150"
+                >
+                  <span className="block h-2.5 w-2.5 rounded-full bg-cyan-300 ring-2 ring-[#07070c] shadow-[0_0_12px_rgba(34,211,238,0.95)]" />
+                  <div
+                    ref={aiPill2Ref}
+                    className="absolute left-1/2 whitespace-nowrap rounded-full border border-cyan-400/45 bg-[#080c14]/95 px-2 py-0.5 font-mono-num text-[10px] font-bold text-cyan-200 shadow-[0_4px_14px_rgba(0,0,0,0.65)] backdrop-blur-sm transition-opacity duration-150"
+                  />
+                </div>
+              </div>
               <div ref={priceContainerRef} className={`w-full ${measureMode ? 'cursor-crosshair' : ''}`} />
             </div>
 
@@ -1578,56 +1809,129 @@ export function ItemDetail({
       {/* ===================================================================== */}
       {item && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-          {/* CARD 1: Quick Verdict & 3-Horizon AI Rings (30m / 4h / 12h) */}
-          <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 space-y-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-100">
-                <Brain className="h-4 w-4 text-cyan-400" />
-                <span>AI Flip Odds</span>
-                <InfoTooltip
-                  title="3-Horizon Post-Tax AI Models"
-                  text="30m predicts fast two-sided flip execution (≥ +0.25% net after 2% tax). 4h predicts intraday flips (≥ +0.5% net). 12h predicts overnight swings (≥ +1.2% net). Click any price pill to copy the implied AI sell target."
-                  align="left"
-                />
-              </div>
-              {verdict && (
-                <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${verdict.cls}`}>
-                  <span className={`h-1.5 w-1.5 rounded-full ${verdict.dot}`} />
-                  {verdict.label}
-                </span>
-              )}
-            </div>
+          {/* CARD 1: Flagship AI Flip Odds (Premium Obsidian-Cyan Glass Module) */}
+          {(() => {
+            const p30 = item.ml?.prob_30m_pct ?? -1;
+            const p4 = item.ml?.prob_4h_pct ?? -1;
+            const p12 = item.ml?.prob_12h_pct ?? -1;
+            const maxP = Math.max(p30, p4, p12);
+            const bestKey: '30m' | '4h' | '12h' | null =
+              maxP < 50 ? null : p30 === maxP ? '30m' : p4 === maxP ? '4h' : '12h';
+            const bestTarget =
+              bestKey === '30m'
+                ? item.ml?.target_30m_price
+                : bestKey === '4h'
+                  ? item.ml?.target_4h_price
+                  : bestKey === '12h'
+                    ? item.ml?.target_12h_price
+                    : null;
+            const bestRoi =
+              bestKey === '30m'
+                ? item.ml?.pred_30m_roi_pct
+                : bestKey === '4h'
+                  ? item.ml?.pred_4h_roi_pct
+                  : bestKey === '12h'
+                    ? item.ml?.pred_12h_roi_pct
+                    : null;
 
-            <div className="grid grid-cols-3 gap-2">
-              <HorizonRing
-                label="30m"
-                prob={item.ml?.prob_30m_pct}
-                roi={item.ml?.pred_30m_roi_pct}
-                targetPrice={item.ml?.target_30m_price}
-                copied={copiedKey === 't30'}
-                onCopy={() => copyGp('t30', item.ml?.target_30m_price)}
-                tooltip="Active 30-minute flip odds trained on 5m microstructure candles — checks that both buys and sells fill profitably after 2% GE tax."
-              />
-              <HorizonRing
-                label="4h"
-                prob={item.ml?.prob_4h_pct}
-                roi={item.ml?.pred_4h_roi_pct}
-                targetPrice={item.ml?.target_4h_price}
-                copied={copiedKey === 't4'}
-                onCopy={() => copyGp('t4', item.ml?.target_4h_price)}
-                tooltip="Intraday 4-hour odds of clearing ≥ +0.5% net profit after 2% GE tax."
-              />
-              <HorizonRing
-                label="12h"
-                prob={item.ml?.prob_12h_pct}
-                roi={item.ml?.pred_12h_roi_pct}
-                targetPrice={item.ml?.target_12h_price}
-                copied={copiedKey === 't12'}
-                onCopy={() => copyGp('t12', item.ml?.target_12h_price)}
-                tooltip="Overnight 12-hour odds of clearing ≥ +1.2% net profit after 2% GE tax."
-              />
-            </div>
-          </div>
+            return (
+              <div className="relative overflow-hidden rounded-2xl border border-cyan-400/25 bg-gradient-to-br from-[#0b111c] via-[#090b11] to-[#0a0a0e] p-4 shadow-[0_0_36px_rgba(34,211,238,0.09)] flex flex-col justify-between gap-3">
+                {/* Luminous top highlight & ambient corner glow */}
+                <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-cyan-400/75 to-transparent" />
+                <div className="pointer-events-none absolute -left-14 -top-14 h-36 w-36 rounded-full bg-cyan-400/[0.09] blur-2xl" />
+
+                <div className="relative flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-400/35 bg-gradient-to-br from-cyan-400/20 to-emerald-400/10 shadow-[0_0_16px_rgba(34,211,238,0.2)]">
+                      <Brain className="h-3.5 w-3.5 text-cyan-300" />
+                    </div>
+                    <div>
+                      <div className="flex items-center gap-1.5 text-xs font-bold tracking-tight text-white">
+                        <span className="bg-gradient-to-r from-white via-cyan-100 to-cyan-300 bg-clip-text text-transparent">
+                          AI Flip Odds
+                        </span>
+                        <InfoTooltip
+                          title="3-Horizon Post-Tax AI Intelligence"
+                          text="Gradient-boosted models trained on live 5m & 1h GE microstructure. 30m grades fast two-sided execution (≥ +0.25% net), 4h grades intraday flips (≥ +0.5% net), and 12h grades overnight swings (≥ +1.2% net) — all after exact 2% GE tax."
+                          align="left"
+                        />
+                      </div>
+                      <div className="text-[9.5px] font-medium text-cyan-300/60">Post-tax neural forecast</div>
+                    </div>
+                  </div>
+                  {verdict && (
+                    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold backdrop-blur-sm ${verdict.cls}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${verdict.dot}`} />
+                      {verdict.label}
+                    </span>
+                  )}
+                </div>
+
+                <div className="relative grid grid-cols-3 gap-2 pt-1">
+                  <HorizonRing
+                    label="30m"
+                    sublabel="Quick"
+                    prob={item.ml?.prob_30m_pct}
+                    roi={item.ml?.pred_30m_roi_pct}
+                    targetPrice={item.ml?.target_30m_price}
+                    featured={bestKey === '30m'}
+                    copied={copiedKey === 't30'}
+                    onCopy={() => copyGp('t30', item.ml?.target_30m_price)}
+                    tooltip="Active 30-minute flip odds trained on 5m microstructure candles — requires both buys and sells to fill profitably after 2% GE tax."
+                  />
+                  <HorizonRing
+                    label="4h"
+                    sublabel="Intraday"
+                    prob={item.ml?.prob_4h_pct}
+                    roi={item.ml?.pred_4h_roi_pct}
+                    targetPrice={item.ml?.target_4h_price}
+                    featured={bestKey === '4h'}
+                    copied={copiedKey === 't4'}
+                    onCopy={() => copyGp('t4', item.ml?.target_4h_price)}
+                    tooltip="Intraday 4-hour odds of clearing ≥ +0.5% net profit after 2% GE tax."
+                  />
+                  <HorizonRing
+                    label="12h"
+                    sublabel="Overnight"
+                    prob={item.ml?.prob_12h_pct}
+                    roi={item.ml?.pred_12h_roi_pct}
+                    targetPrice={item.ml?.target_12h_price}
+                    featured={bestKey === '12h'}
+                    copied={copiedKey === 't12'}
+                    onCopy={() => copyGp('t12', item.ml?.target_12h_price)}
+                    tooltip="Overnight 12-hour odds of clearing ≥ +1.2% net profit after 2% GE tax."
+                  />
+                </div>
+
+                {/* Sleek Best-Edge Summary Strip */}
+                {bestKey && bestTarget && bestRoi !== null && bestRoi !== undefined && (
+                  <button
+                    type="button"
+                    onClick={() => copyGp('best-ai', bestTarget)}
+                    title={`Click to copy top AI sell target (${formatGp(bestTarget)} gp)`}
+                    className="relative flex w-full items-center justify-between rounded-xl border border-cyan-400/20 bg-cyan-500/[0.06] px-3 py-1.5 text-[11px] font-mono-num transition hover:border-cyan-400/45 hover:bg-cyan-500/[0.11]"
+                  >
+                    <span className="flex items-center gap-1.5 font-sans text-[10px] font-semibold uppercase tracking-wider text-cyan-200/80">
+                      <Sparkles className="h-3 w-3 text-cyan-300" />
+                      Top Horizon · {bestKey}
+                    </span>
+                    <span className="flex items-center gap-2 font-bold text-white">
+                      <span>{formatGp(bestTarget)} gp</span>
+                      <span className={bestRoi >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                        ({bestRoi >= 0 ? '+' : ''}
+                        {bestRoi.toFixed(1)}%)
+                      </span>
+                      {copiedKey === 'best-ai' ? (
+                        <Check className="h-3 w-3 text-emerald-400" />
+                      ) : (
+                        <Copy className="h-3 w-3 text-cyan-300/60" />
+                      )}
+                    </span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           {/* CARD 2: Live Buying vs. Selling Tug-of-War */}
           <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 space-y-3.5">
