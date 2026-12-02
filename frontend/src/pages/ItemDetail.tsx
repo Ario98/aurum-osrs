@@ -344,7 +344,7 @@ export function ItemDetail({
   const forceFetchRef = useRef<boolean>(false);
   const chartCacheRef = useRef<Map<string, { fetchedAt: number; points: ChartPoint[] }>>(new Map());
   const highSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
-  const lowSeriesRef = useRef<ISeriesApi<'Area'> | null>(null);
+  const lowSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const lastCandleTsRef = useRef<number>(0);
   const measureModeRef = useRef<boolean>(false);
   const measureARef = useRef<MeasurePoint | null>(null);
@@ -482,46 +482,76 @@ export function ItemDetail({
     }
 
     const isWide = window.innerWidth >= 1024;
-    const priceHeight = isWide ? Math.max(420, Math.min(520, Math.round(window.innerHeight * 0.5))) : 300;
-    const volHeight = isWide ? 160 : 125;
+    const priceHeight = isWide ? Math.max(430, Math.min(530, Math.round(window.innerHeight * 0.51))) : 305;
+    const volHeight = isWide ? 168 : 128;
 
     const commonOpts = {
       layout: {
-        background: { type: ColorType.Solid, color: '#06060a' },
-        textColor: '#a1a1aa',
+        background: { type: ColorType.Solid, color: 'transparent' },
+        textColor: '#71717a',
+        fontFamily: "'Inter', ui-sans-serif, system-ui, -apple-system, sans-serif",
+        fontSize: 11,
       },
       grid: {
-        vertLines: { color: 'rgba(255,255,255,0.03)' },
-        horzLines: { color: 'rgba(255,255,255,0.04)' },
+        vertLines: { visible: false },
+        horzLines: { color: 'rgba(255, 255, 255, 0.032)' },
       },
       crosshair: {
-        vertLine: { color: 'rgba(255,255,255,0.22)', labelBackgroundColor: '#18181b' },
-        horzLine: { color: 'rgba(255,255,255,0.18)', labelBackgroundColor: '#18181b' },
+        vertLine: {
+          color: 'rgba(251, 191, 36, 0.28)',
+          width: 1 as const,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: '#161622',
+        },
+        horzLine: {
+          color: 'rgba(251, 191, 36, 0.22)',
+          width: 1 as const,
+          style: LineStyle.Dashed,
+          labelBackgroundColor: '#161622',
+        },
       },
-      rightPriceScale: { borderColor: 'rgba(255,255,255,0.07)', minimumWidth: 78 },
+      rightPriceScale: {
+        borderVisible: false,
+        minimumWidth: 76,
+        scaleMargins: { top: 0.12, bottom: 0.10 },
+      },
     };
 
     const priceChart = createChart(priceContainerRef.current, {
       ...commonOpts,
       width: priceContainerRef.current.clientWidth,
       height: priceHeight,
-      timeScale: { visible: false, borderColor: 'rgba(255,255,255,0.07)', rightOffset: 4 },
+      timeScale: {
+        visible: false,
+        borderVisible: false,
+        rightOffset: 6,
+      },
     });
 
     const volChart = createChart(volContainerRef.current, {
       ...commonOpts,
       width: volContainerRef.current.clientWidth,
       height: volHeight,
+      grid: {
+        vertLines: { visible: false },
+        horzLines: { visible: false },
+      },
+      rightPriceScale: {
+        borderVisible: false,
+        minimumWidth: 76,
+        scaleMargins: { top: 0.16, bottom: 0.12 },
+      },
       leftPriceScale: {
         visible: lowerMode === 'volume_cvd',
-        borderColor: 'rgba(56, 189, 248, 0.14)',
+        borderVisible: false,
         minimumWidth: 62,
+        scaleMargins: { top: 0.18, bottom: 0.14 },
       },
       timeScale: {
         timeVisible: true,
         secondsVisible: false,
-        borderColor: 'rgba(255,255,255,0.07)',
-        rightOffset: 4,
+        borderVisible: false,
+        rightOffset: 6,
       },
     });
 
@@ -616,29 +646,39 @@ export function ItemDetail({
       };
     };
 
-    const lineType = isMicroTick ? LineType.WithSteps : LineType.Simple;
+    const lineType = isMicroTick ? LineType.WithSteps : LineType.Curved;
 
-    // Line 1: Ask (Gold) + soft translucent spread ribbon
+    // Line 1: Ask (Luminous Gold Curve + Soft Transparent Atmospheric Glow)
     const highSeries = priceChart.addAreaSeries({
       lineColor: '#fbbf24',
-      topColor: 'rgba(245, 158, 11, 0.22)',
-      bottomColor: 'rgba(245, 158, 11, 0.02)',
+      topColor: 'rgba(251, 191, 36, 0.18)',
+      bottomColor: 'rgba(251, 191, 36, 0.00)',
       lineWidth: 2,
       lineType,
       priceFormat,
       autoscaleInfoProvider: autoscaleProvider,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 5,
+      crosshairMarkerBorderColor: '#07070c',
+      crosshairMarkerBorderWidth: 2,
+      crosshairMarkerBackgroundColor: '#fbbf24',
+      priceLineColor: 'rgba(251, 191, 36, 0.4)',
       title: 'Ask',
     });
 
-    // Line 2: Bid (Crisp Silver) — masks fill underneath to form clean spread ribbon
-    const lowSeries = priceChart.addAreaSeries({
-      lineColor: '#e4e4e7',
-      topColor: 'rgba(6, 6, 10, 0.88)',
-      bottomColor: 'rgba(6, 6, 10, 0.88)',
+    // Line 2: Bid (Crisp Clean Pearl Curve — no muddy opaque background mask!)
+    const lowSeries = priceChart.addLineSeries({
+      color: '#cbd5e1',
       lineWidth: 2,
       lineType,
       priceFormat,
       autoscaleInfoProvider: () => null,
+      crosshairMarkerVisible: true,
+      crosshairMarkerRadius: 4,
+      crosshairMarkerBorderColor: '#07070c',
+      crosshairMarkerBorderWidth: 2,
+      crosshairMarkerBackgroundColor: '#e2e8f0',
+      priceLineColor: 'rgba(203, 213, 225, 0.3)',
       title: 'Bid',
     });
 
@@ -648,37 +688,44 @@ export function ItemDetail({
     lowSeriesRef.current = lowSeries;
     lastCandleTsRef.current = lastTs;
 
-    // Line 3: Single Clean Forward AI Projection Path + subtle shaded cone
+    // Line 3: Modern Glowing Cyan AI Forecast Trajectory + Crisp Endpoint Milestone Dots
     if (useForwardCone && lastHigh > 0 && target2 > 0) {
-      const coneUpper = priceChart.addAreaSeries({
-        lineColor: 'rgba(34, 211, 238, 0.22)',
-        topColor: 'rgba(34, 211, 238, 0.15)',
-        bottomColor: 'rgba(16, 185, 129, 0.02)',
+      const coneUpper = priceChart.addLineSeries({
+        color: 'rgba(34, 211, 238, 0.24)',
         lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        lineType: LineType.Curved,
         priceFormat,
         autoscaleInfoProvider: () => null,
         lastValueVisible: false,
         priceLineVisible: false,
+        crosshairMarkerVisible: false,
       });
-      const coneLower = priceChart.addAreaSeries({
-        lineColor: 'rgba(34, 211, 238, 0.22)',
-        topColor: 'rgba(6, 6, 10, 0.9)',
-        bottomColor: 'rgba(6, 6, 10, 0.9)',
+      const coneLower = priceChart.addLineSeries({
+        color: 'rgba(34, 211, 238, 0.24)',
         lineWidth: 1,
+        lineStyle: LineStyle.Dotted,
+        lineType: LineType.Curved,
         priceFormat,
         autoscaleInfoProvider: () => null,
         lastValueVisible: false,
         priceLineVisible: false,
+        crosshairMarkerVisible: false,
       });
       const aiPath = priceChart.addLineSeries({
         color: '#22d3ee',
         lineWidth: 2,
         lineStyle: LineStyle.LargeDashed,
+        lineType: LineType.Curved,
         priceFormat,
         autoscaleInfoProvider: () => null,
         title: aiTitle,
         priceLineVisible: true,
-        priceLineColor: 'rgba(34, 211, 238, 0.35)',
+        priceLineColor: 'rgba(34, 211, 238, 0.32)',
+        crosshairMarkerRadius: 5,
+        crosshairMarkerBorderColor: '#07070c',
+        crosshairMarkerBorderWidth: 2,
+        crosshairMarkerBackgroundColor: '#22d3ee',
       });
 
       coneUpper.setData([
@@ -695,6 +742,25 @@ export function ItemDetail({
         { time: lastTs as never, value: lastHigh },
         { time: tStep1 as never, value: target1 },
         { time: tStep2 as never, value: target2 },
+      ]);
+
+      const lbl1 = isShortView && hasShort30 ? `+30m · ${formatAxisGp(target1)}` : `+4h · ${formatAxisGp(target1)}`;
+      const lbl2 = isShortView && hasShort30 ? `+4h · ${formatAxisGp(target2)}` : `+12h · ${formatAxisGp(target2)}`;
+      aiPath.setMarkers([
+        {
+          time: tStep1 as never,
+          position: 'aboveBar',
+          color: '#38bdf8',
+          shape: 'circle',
+          text: lbl1,
+        },
+        {
+          time: tStep2 as never,
+          position: 'aboveBar',
+          color: '#22d3ee',
+          shape: 'circle',
+          text: lbl2,
+        },
       ]);
     } else if (showAiForecast && ml?.target_12h_price) {
       highSeries.createPriceLine({
@@ -798,10 +864,10 @@ export function ItemDetail({
           const sv = p.lowPriceVolume || 0;
           const isSpike = avgTotVol > 0 && bv + sv >= avgTotVol * 2.2;
           const color = isSpike
-            ? 'rgba(52, 211, 153, 0.96)'
+            ? 'rgba(52, 211, 153, 0.92)'
             : bv >= sv
-              ? 'rgba(16, 185, 129, 0.82)'
-              : 'rgba(16, 185, 129, 0.38)';
+              ? 'rgba(16, 185, 129, 0.72)'
+              : 'rgba(16, 185, 129, 0.30)';
           return { time: p.timestamp as never, value: bv, color };
         }),
         ...futurePadding,
@@ -813,28 +879,43 @@ export function ItemDetail({
           const sv = p.lowPriceVolume || 0;
           const isSpike = avgTotVol > 0 && bv + sv >= avgTotVol * 2.2;
           const color = isSpike
-            ? 'rgba(251, 113, 133, 0.96)'
+            ? 'rgba(251, 113, 133, 0.92)'
             : sv > bv
-              ? 'rgba(244, 63, 94, 0.82)'
-              : 'rgba(244, 63, 94, 0.38)';
+              ? 'rgba(244, 63, 94, 0.68)'
+              : 'rgba(244, 63, 94, 0.28)';
           return { time: p.timestamp as never, value: -sv, color };
         }),
         ...futurePadding,
       ]);
+
+      buyVolSeries.createPriceLine({
+        price: 0,
+        color: 'rgba(255,255,255,0.09)',
+        lineWidth: 1,
+        lineStyle: LineStyle.Solid,
+        axisLabelVisible: false,
+      });
 
       let runningDelta = 0;
       const cvdData = points.map((p) => {
         runningDelta += (p.highPriceVolume || 0) - (p.lowPriceVolume || 0);
         return { time: p.timestamp as never, value: runningDelta };
       });
-      const cvdSeries = volChart.addLineSeries({
+      const cvdSeries = volChart.addAreaSeries({
         priceScaleId: 'left',
-        color: '#38bdf8',
+        lineColor: '#38bdf8',
+        topColor: 'rgba(56, 189, 248, 0.14)',
+        bottomColor: 'rgba(56, 189, 248, 0.00)',
         lineWidth: 2,
+        lineType: LineType.Curved,
         priceFormat: {
           type: 'custom',
           formatter: (val: number) => `${val >= 0 ? '+' : ''}${formatAxisGp(val)}`,
         },
+        crosshairMarkerRadius: 4,
+        crosshairMarkerBorderColor: '#07070c',
+        crosshairMarkerBorderWidth: 2,
+        crosshairMarkerBackgroundColor: '#38bdf8',
         title: 'CVD',
         priceLineVisible: false,
       });
@@ -1213,7 +1294,7 @@ export function ItemDetail({
       {/* ===================================================================== */}
       <div
         ref={chartFrameRef}
-        className="overflow-hidden rounded-2xl border border-white/[0.09] bg-[#06060a]"
+        className="overflow-hidden rounded-2xl border border-white/[0.09] bg-gradient-to-b from-[#0a0a12] via-[#07070c] to-[#050508] shadow-[0_12px_40px_rgba(0,0,0,0.45)]"
       >
         {/* Clean Single Chart Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-white/[0.07] bg-[#0a0a0e] px-4 py-2">
