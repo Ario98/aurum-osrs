@@ -481,3 +481,348 @@ def extract_live_features(state: Any) -> tuple[list[int], np.ndarray]:
     if not rows:
         return [], np.empty((0, len(FEATURE_NAMES)), dtype=np.float32)
     return item_ids, np.array(rows, dtype=np.float32)
+
+
+# ==============================================================================
+# Short-Horizon (+30m Active Flip) Microstructure Features on 5-Minute Candles
+# ==============================================================================
+
+FEATURE_NAMES_5M: list[str] = [
+    "spread_pct",
+    "net_margin_pct",
+    "spread_stability_1h",
+    "spread_vs_1h_mean",
+    "log_price",
+    "log_vol_5m",
+    "log_vol_30m",
+    "log_vol_1h",
+    "log_gp_vol_1h",
+    "two_sided_continuity_1h",
+    "ofi_5m",
+    "ofi_15m",
+    "ofi_1h",
+    "ofi_accel",
+    "vol_5m_pace",
+    "ret_5m_pct",
+    "ret_15m_pct",
+    "ret_1h_pct",
+]
+
+
+def build_5m_training_dataset(
+    db_path: Path,
+    lookback_days: int = 14,
+    min_item_candles: int = 48,
+    min_hourly_gp_vol: float = 150_000.0,
+) -> dict[str, Any]:
+    """Stream candles_5m from SQLite and build strictly causal 30m active-flip features + post-2%-tax targets."""
+    conn = sqlite3.connect(str(db_path))
+    conn.row_factory = sqlite3.Row
+    try:
+        items_meta: dict[int, dict[str, Any]] = {}
+        for r in conn.execute("SELECT id, buy_limit, is_tax_exempt FROM items"):
+            items_meta[int(r["id"])] = {
+                "buy_limit": int(r["buy_limit"] or 0),
+                "is_tax_exempt": bool(r["is_tax_exempt"]),
+            }
+
+        max_ts_row = conn.execute("SELECT MAX(ts) AS mx FROM candles_5m").fetchone()
+        if not max_ts_row or max_ts_row["mx"] is None:
+            return {"X": np.empty((0, len(FEATURE_NAMES_5M)), dtype=np.float32), "rows": 0, "items": 0}
+        max_ts = int(max_ts_row["mx"])
+        cutoff_ts = max_ts - lookback_days * 86400
+
+        cur = conn.execute(
+            """
+            SELECT item_id, ts, avg_high, avg_low, high_vol, low_vol
+            FROM candles_5m
+            WHERE ts >= ?
+            ORDER BY item_id ASC, ts ASC
+            """,
+            (cutoff_ts,),
+        )
+
+        x_chunks: list[np.ndarray] = []
+        ts_chunks: list[np.ndarray] = []
+        y30_win_chunks: list[np.ndarray] = []
+        y30_roi_chunks: list[np.ndarray] = []
+        rule30_chunks: list[np.ndarray] = []
+        cap30_chunks: list[np.ndarray] = []
+
+        current_item: int | None = None
+        buf_ts: list[int] = []
+        buf_h: list[float] = []
+        buf_l: list[float] = []
+        buf_hv: list[float] = []
+        buf_lv: list[float] = []
+
+        def _flush_item(item_id: int) -> None:
+            n = len(buf_ts)
+            if n < min_item_candles:
+                return
+            meta = items_meta.get(item_id)
+            if not meta:
+                return
+
+            ts_arr = np.array(buf_ts, dtype=np.int64)
+            h_arr = np.array(buf_h, dtype=np.float64)
+            l_arr = np.array(buf_l, dtype=np.float64)
+            hv_arr = np.array(buf_hv, dtype=np.float64)
+            lv_arr = np.array(buf_lv, dtype=np.float64)
+
+            h_valid = np.where(h_arr > 0, h_arr, l_arr)
+            l_valid = np.where(l_arr > 0, l_arr, h_arr)
+            mid = 0.5 * (h_valid + l_valid)
+            vol_5m = hv_arr + lv_arr
+
+            # Active flipper liquidity guard (must trade steadily at 5m scale!)
+            vol_1h = _rolling_sum(vol_5m, 12)
+            if float(np.median(mid * vol_1h)) < min_hourly_gp_vol:
+                return
+
+            is_exempt = bool(meta["is_tax_exempt"])
+            eff_limit = float(meta["buy_limit"] if meta["buy_limit"] > 0 else 5_000)
+            tax_now = _vectorized_ge_tax(h_valid, is_exempt)
+
+            spread_pct = np.clip((h_valid - l_valid) / np.maximum(l_valid, 1.0) * 100.0, -8.0, 25.0)
+            net_margin_pct = np.clip((h_valid - l_valid - tax_now) / np.maximum(l_valid, 1.0) * 100.0, -8.0, 25.0)
+            mean_sp_1h, std_sp_1h = _rolling_mean_std(np.maximum(spread_pct, 0.0), 12)
+            spread_stability = np.clip(std_sp_1h, 0.0, 15.0)
+            spread_vs_1h = np.clip(spread_pct / np.maximum(mean_sp_1h, 0.15), 0.0, 6.0)
+
+            vol_30m = _rolling_sum(vol_5m, 6)
+            hv_15m = _rolling_sum(hv_arr, 3)
+            lv_15m = _rolling_sum(lv_arr, 3)
+            hv_1h = _rolling_sum(hv_arr, 12)
+            lv_1h = _rolling_sum(lv_arr, 12)
+
+            two_sided = ((hv_arr > 0) & (lv_arr > 0)).astype(np.float64)
+            two_sided_1h = _rolling_sum(two_sided, 12) / 12.0
+
+            ofi_5m = (hv_arr - lv_arr) / np.maximum(vol_5m, 1.0)
+            ofi_15m = (hv_15m - lv_15m) / np.maximum(hv_15m + lv_15m, 1.0)
+            ofi_1h = (hv_1h - lv_1h) / np.maximum(vol_1h, 1.0)
+            ofi_accel = np.clip(ofi_5m - ofi_1h, -2.0, 2.0)
+            vol_5m_pace = np.clip(vol_5m / np.maximum(vol_1h / 12.0, 1.0), 0.0, 15.0)
+
+            def _lag_ret(lag: int) -> np.ndarray:
+                out = np.zeros(n, dtype=np.float64)
+                if n > lag:
+                    prev = np.maximum(mid[:-lag], 1.0)
+                    out[lag:] = np.clip((mid[lag:] - prev) / prev * 100.0, -30.0, 40.0)
+                return out
+
+            ret_5m = _lag_ret(1)
+            ret_15m = _lag_ret(3)
+            ret_1h = _lag_ret(12)
+
+            start_idx = 12
+            valid_end = n - 6
+            if valid_end <= start_idx:
+                return
+
+            idx_range = np.arange(start_idx, valid_end)
+            # Ensure next 6 rows span <= 45 minutes (no giant missing gap) and active current spread
+            dt_6 = ts_arr[idx_range + 6] - ts_arr[idx_range]
+            good_mask = (
+                (dt_6 <= 45 * 60)
+                & (l_arr[idx_range] > 0)
+                & (h_arr[idx_range] > 0)
+                & (vol_5m[idx_range] >= 2)
+                & ((h_arr[idx_range] - l_arr[idx_range]) >= 4)
+            )
+            idx_range = idx_range[good_mask]
+            if len(idx_range) < 12:
+                return
+
+            # Downsample very dense 5m items lightly (every 2nd bar = 10m step) to keep training fast & lean on 2-vCPU VPS
+            if len(idx_range) > 600:
+                idx_range = idx_range[::2]
+
+            entry_buy = l_valid[idx_range] + 1.0
+            f6_highs = np.stack([h_valid[idx_range + k] for k in range(1, 7)], axis=1)
+            f6_hvols = np.stack([hv_arr[idx_range + k] for k in range(1, 7)], axis=1)
+            f6_lvols = np.stack([lv_arr[idx_range + k] for k in range(1, 7)], axis=1)
+
+            # True two-sided quick-flip execution check: sellers must hit bid AND buyers must lift ask within 30m!
+            two_sided_exec = (np.sum(f6_lvols, axis=1) >= 2) & (np.sum(f6_hvols, axis=1) >= 2)
+            sell_30m = np.percentile(f6_highs, 60, axis=1) * 0.999
+            # If two-sided liquidity dries up, penalize exit to live bid (stuck/undercut)
+            sell_30m = np.where(two_sided_exec, sell_30m, l_valid[idx_range])
+            tax_30m = _vectorized_ge_tax(sell_30m, is_exempt)
+            roi_30m = np.clip((sell_30m - entry_buy - tax_30m) / np.maximum(entry_buy, 1.0) * 100.0, -10.0, 15.0)
+            win_30m = (two_sided_exec & (roi_30m >= 0.25)).astype(np.int8)
+
+            rule_30m = (
+                np.clip(net_margin_pct[idx_range] * 8.0, -10.0, 40.0)
+                + two_sided_1h[idx_range] * 25.0
+                + np.clip(ofi_15m[idx_range] * 10.0, -10.0, 10.0)
+            )
+            cap_qty = np.minimum(eff_limit, np.maximum(1.0, vol_30m[idx_range] * 0.45))
+            cap_gp = (cap_qty * entry_buy).astype(np.float32)
+
+            feats = np.column_stack(
+                [
+                    spread_pct[idx_range],
+                    net_margin_pct[idx_range],
+                    spread_stability[idx_range],
+                    spread_vs_1h[idx_range],
+                    np.log1p(mid[idx_range]),
+                    np.log1p(vol_5m[idx_range]),
+                    np.log1p(vol_30m[idx_range]),
+                    np.log1p(vol_1h[idx_range]),
+                    np.log1p(vol_1h[idx_range] * mid[idx_range]),
+                    two_sided_1h[idx_range],
+                    ofi_5m[idx_range],
+                    ofi_15m[idx_range],
+                    ofi_1h[idx_range],
+                    ofi_accel[idx_range],
+                    vol_5m_pace[idx_range],
+                    ret_5m[idx_range],
+                    ret_15m[idx_range],
+                    ret_1h[idx_range],
+                ]
+            ).astype(np.float32)
+
+            x_chunks.append(feats)
+            ts_chunks.append(ts_arr[idx_range])
+            y30_win_chunks.append(win_30m)
+            y30_roi_chunks.append(roi_30m.astype(np.float32))
+            rule30_chunks.append(rule_30m.astype(np.float32))
+            cap30_chunks.append(cap_gp)
+
+        for row in cur:
+            iid = int(row["item_id"])
+            if current_item is not None and iid != current_item:
+                _flush_item(current_item)
+                buf_ts.clear()
+                buf_h.clear()
+                buf_l.clear()
+                buf_hv.clear()
+                buf_lv.clear()
+            current_item = iid
+            buf_ts.append(int(row["ts"]))
+            buf_h.append(float(row["avg_high"] or 0.0))
+            buf_l.append(float(row["avg_low"] or 0.0))
+            buf_hv.append(float(row["high_vol"] or 0.0))
+            buf_lv.append(float(row["low_vol"] or 0.0))
+
+        if current_item is not None:
+            _flush_item(current_item)
+    finally:
+        conn.close()
+
+    if not x_chunks:
+        return {"X": np.empty((0, len(FEATURE_NAMES_5M)), dtype=np.float32), "rows": 0, "items": 0}
+
+    X = np.vstack(x_chunks)
+    ts_all = np.concatenate(ts_chunks)
+    return {
+        "X": X,
+        "ts": ts_all,
+        "y30_win": np.concatenate(y30_win_chunks),
+        "y30_roi": np.concatenate(y30_roi_chunks),
+        "rule30": np.concatenate(rule30_chunks),
+        "cap30_gp": np.concatenate(cap30_chunks),
+        "rows": int(len(X)),
+        "items": int(len(x_chunks)),
+        "min_ts": int(ts_all.min()),
+        "max_ts": int(ts_all.max()),
+    }
+
+
+def extract_live_5m_features(state: Any) -> tuple[list[int], np.ndarray]:
+    """Compute exact 18-column live 5m microstructure features across active items in <15ms."""
+    item_ids: list[int] = []
+    rows: list[list[float]] = []
+
+    for item_id, m in state.metrics.items():
+        if not m.high or not m.low or m.high <= 0 or m.low <= 0:
+            continue
+        c5 = state.candles_5m.get(item_id)
+        if not c5 or len(c5) < 3:
+            continue
+
+        mid = float(m.mid_price or ((m.high + m.low) // 2))
+        spread_pct = max(-8.0, min(25.0, (m.high - m.low) / max(m.low, 1) * 100.0))
+        net_margin_pct = max(-8.0, min(25.0, (m.high - m.low - m.tax) / max(m.low, 1) * 100.0))
+
+        recent_ts = sorted(c5.keys())[-12:]
+        mids: list[float] = []
+        sps: list[float] = []
+        hvs: list[float] = []
+        lvs: list[float] = []
+        two_sided_cnt = 0
+
+        for ts in recent_ts:
+            ah, al, vh, vl = c5[ts]
+            hv = float(vh or 0)
+            lv = float(vl or 0)
+            hvs.append(hv)
+            lvs.append(lv)
+            if hv > 0 and lv > 0:
+                two_sided_cnt += 1
+            hv_p = float(ah) if ah else (float(al) if al else mid)
+            lv_p = float(al) if al else (float(ah) if ah else mid)
+            mids.append(0.5 * (hv_p + lv_p))
+            sps.append(max(0.0, min(25.0, (hv_p - lv_p) / max(lv_p, 1.0) * 100.0)))
+
+        n12 = len(recent_ts)
+        mean_sp = sum(sps) / n12
+        var_sp = sum((s - mean_sp) ** 2 for s in sps) / n12
+        spread_stability = max(0.0, min(15.0, math.sqrt(max(0.0, var_sp))))
+        spread_vs_1h = max(0.0, min(6.0, spread_pct / max(mean_sp, 0.15)))
+
+        hv_5 = hvs[-1]
+        lv_5 = lvs[-1]
+        vol_5 = hv_5 + lv_5
+        hv_15 = sum(hvs[-3:])
+        lv_15 = sum(lvs[-3:])
+        vol_30 = sum(hvs[-6:]) + sum(lvs[-6:])
+        hv_1h = sum(hvs)
+        lv_1h = sum(lvs)
+        vol_1h = hv_1h + lv_1h
+        if vol_1h <= 0:
+            continue
+
+        two_sided_1h = two_sided_cnt / 12.0
+        ofi_5m = (hv_5 - lv_5) / max(vol_5, 1.0)
+        ofi_15m = (hv_15 - lv_15) / max(hv_15 + lv_15, 1.0)
+        ofi_1h = (hv_1h - lv_1h) / max(vol_1h, 1.0)
+        ofi_accel = max(-2.0, min(2.0, ofi_5m - ofi_1h))
+        vol_5m_pace = max(0.0, min(15.0, vol_5 / max(vol_1h / 12.0, 1.0)))
+
+        p_5 = mids[-2] if n12 >= 2 else mids[-1]
+        p_15 = mids[-4] if n12 >= 4 else mids[0]
+        p_1h = mids[0]
+        ret_5m = max(-30.0, min(40.0, (mid - p_5) / max(p_5, 1.0) * 100.0))
+        ret_15m = max(-30.0, min(40.0, (mid - p_15) / max(p_15, 1.0) * 100.0))
+        ret_1h = max(-30.0, min(40.0, (mid - p_1h) / max(p_1h, 1.0) * 100.0))
+
+        item_ids.append(item_id)
+        rows.append(
+            [
+                spread_pct,
+                net_margin_pct,
+                spread_stability,
+                spread_vs_1h,
+                math.log1p(mid),
+                math.log1p(vol_5),
+                math.log1p(vol_30),
+                math.log1p(vol_1h),
+                math.log1p(vol_1h * mid),
+                two_sided_1h,
+                ofi_5m,
+                ofi_15m,
+                ofi_1h,
+                ofi_accel,
+                vol_5m_pace,
+                ret_5m,
+                ret_15m,
+                ret_1h,
+            ]
+        )
+
+    if not rows:
+        return [], np.empty((0, len(FEATURE_NAMES_5M)), dtype=np.float32)
+    return item_ids, np.array(rows, dtype=np.float32)

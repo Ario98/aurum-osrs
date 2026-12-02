@@ -456,10 +456,30 @@ async def test_ml_walk_forward_training_and_inference(tmp_path: Path):
                 "lowPriceVolume": 40 + ((h + 5) % 15),
             }
         await repo.upsert_candles("candles_1h", ts, bucket)
+
+    # Also seed 4 days (384 x 5m = 32h) of 5m candles for the +30m microstructure model
+    base_5m = ((int(time.time()) // 300) - 320) * 300
+    for k in range(320):
+        ts5 = base_5m + k * 300
+        b5: dict[int, dict[str, int]] = {}
+        for i in range(8):
+            base_p = 100_000 + i * 25_000
+            wave = int(base_p * 0.015 * math.sin(2 * math.pi * (k + i) / 36.0))
+            low_p = base_p + wave
+            high_p = int(low_p * 1.028)
+            b5[1000 + i] = {
+                "avgHighPrice": high_p,
+                "avgLowPrice": low_p,
+                "highPriceVolume": 12 + (k % 8),
+                "lowPriceVolume": 10 + ((k + 3) % 8),
+            }
+        await repo.upsert_candles("candles_5m", ts5, b5)
     await db.close()
 
     report = run_training_pipeline(db_path, models_dir, lookback_days=30, min_item_candles=72, min_hourly_gp_vol=10_000.0)
     assert report["status"] == "ready"
+    assert report["short_30m"]["status"] == "ready"
+    assert report["short_30m"]["auc_30m"] > 0.45
     assert report["dataset_rows"] >= 2000
     assert len(report["folds"]) >= 2
     assert len(report["equity_curve"]) >= 2

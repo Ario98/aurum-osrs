@@ -78,6 +78,11 @@ export interface TradeCall {
 }
 
 export interface MLPrediction {
+  prob_30m_pct?: number | null;
+  pred_30m_roi_pct?: number | null;
+  target_30m_price?: number | null;
+  band_low_30m?: number | null;
+  band_high_30m?: number | null;
   prob_4h_pct: number;
   prob_12h_pct: number;
   pred_4h_roi_pct?: number;
@@ -749,6 +754,19 @@ export interface MLReport {
   folds?: MLBacktestFold[];
   equity_curve?: Array<{ ts: number; ml_gp: number; rules_gp: number }>;
   feature_importances?: Array<{ feature: string; importance_pct: number }>;
+  short_30m?: {
+    status: 'ready' | 'insufficient_data';
+    validated: boolean;
+    dataset_rows?: number;
+    dataset_items?: number;
+    auc_30m?: number;
+    rules_auc_30m?: number;
+    ml_win_30m?: number;
+    rules_win_30m?: number;
+    ml_roi_30m?: number;
+    rules_roi_30m?: number;
+    top_features?: Array<{ feature: string; importance_pct: number }>;
+  };
 }
 
 export interface MLLiveAccuracyHorizon {
@@ -782,6 +800,7 @@ export interface MLLiveAccuracy {
   total_logged: number;
   first_snapshot_ts: number | null;
   last_snapshot_ts: number | null;
+  horizon_30m?: MLLiveAccuracyHorizon;
   horizon_4h: MLLiveAccuracyHorizon;
   horizon_12h: MLLiveAccuracyHorizon;
   recent: MLLiveAccuracyRecord[];

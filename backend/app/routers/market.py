@@ -284,12 +284,24 @@ async def market_scanner(
         "ml_prob_12h",
         "ml_pred_12h_roi",
         "ml_prob_4h",
+        "ml_prob_30m",
+        "ml_pred_30m_roi",
         "name",
     }
     sort_field = sort_by if sort_by in valid_sort_fields else "overall_score"
     reverse = sort_dir == "desc"
 
     def _sort_key(item: Any) -> Any:
+        if sort_field == "ml_prob_30m":
+            p = ml_preds.get(item.id)
+            if p is None:
+                return -1e18
+            return p.prob_30m_win if p.prob_30m_win is not None else p.prob_4h_win
+        if sort_field == "ml_pred_30m_roi":
+            p = ml_preds.get(item.id)
+            if p is None:
+                return -1e18
+            return p.pred_30m_roi_pct if p.pred_30m_roi_pct is not None else p.pred_4h_roi_pct
         if sort_field == "ml_prob_12h":
             p = ml_preds.get(item.id)
             return p.prob_12h_win if p is not None else -1e18
@@ -305,7 +317,12 @@ async def market_scanner(
         if eff_ml_boost and sort_field in ("overall_score", "fast_flip_score", "overnight_score"):
             p = ml_preds.get(item.id)
             if p is not None:
-                prob = p.prob_12h_win if sort_field == "overnight_score" else p.prob_4h_win
+                if sort_field == "overnight_score":
+                    prob = p.prob_12h_win
+                elif p.prob_30m_win is not None:
+                    prob = 0.6 * p.prob_30m_win + 0.4 * p.prob_4h_win
+                else:
+                    prob = p.prob_4h_win
                 val = float(val) * (0.78 + 0.44 * prob)
         return val
 

@@ -952,12 +952,14 @@ class Repository:
                 int(m.suggested_buy or m.low),
                 int(m.suggested_sell or m.high),
                 1 if m.is_tax_exempt else 0,
-                round(pred.prob_4h_win * 100.0, 2),
-                round(pred.prob_12h_win * 100.0, 2),
+                round(pred.prob_4h_pct if hasattr(pred, "prob_4h_pct") else pred.prob_4h_win * 100.0, 2),
+                round(pred.prob_12h_pct if hasattr(pred, "prob_12h_pct") else pred.prob_12h_win * 100.0, 2),
                 round(pred.pred_4h_roi_pct, 3),
                 round(pred.pred_12h_roi_pct, 3),
                 pred.target_4h_price,
                 pred.target_12h_price,
+                round(pred.prob_30m_win * 100.0, 2) if pred.prob_30m_win is not None else None,
+                round(pred.pred_30m_roi_pct, 3) if pred.pred_30m_roi_pct is not None else None,
             )
             for _, m, pred in picked
         ]
@@ -967,8 +969,8 @@ class Repository:
                 INSERT OR IGNORE INTO ml_prediction_log (
                     snapshot_ts, item_id, item_name, entry_low, entry_high, is_tax_exempt,
                     prob_4h_pct, prob_12h_pct, pred_4h_roi_pct, pred_12h_roi_pct,
-                    target_4h_price, target_12h_price
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    target_4h_price, target_12h_price, prob_30m_pct, pred_30m_roi_pct
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 rows,
             )
@@ -976,13 +978,70 @@ class Repository:
         return len(rows)
 
     async def grade_ml_snapshots(self) -> dict[str, int]:
-        """Grade matured 4h and 12h ML snapshots against realized post-2%-tax GE candle prices."""
+        """Grade matured 30m, 4h, and 12h ML snapshots against realized post-2%-tax GE candle prices."""
         import numpy as np
         from app.engine.tax import compute_ge_tax
 
         now = int(time.time())
+        graded_30m = 0
         graded_4h = 0
         graded_12h = 0
+
+        # 0. Grade 30m horizon (>= 35m matured against candles_5m!)
+        cutoff_30m = now - 35 * 60
+        async with self.db.conn.execute(
+            """
+            SELECT id, snapshot_ts, item_id, entry_low, is_tax_exempt
+            FROM ml_prediction_log
+            WHERE graded_30m_at IS NULL AND prob_30m_pct IS NOT NULL AND snapshot_ts <= ?
+            ORDER BY snapshot_ts ASC
+            LIMIT 400
+            """,
+            (cutoff_30m,),
+        ) as cur:
+            due_30m = await cur.fetchall()
+
+        updates_30m: list[tuple[Any, ...]] = []
+        for r in due_30m:
+            snap_ts = int(r["snapshot_ts"])
+            iid = int(r["item_id"])
+            entry = max(1, int(r["entry_low"]))
+            exempt = bool(r["is_tax_exempt"])
+            async with self.db.conn.execute(
+                """
+                SELECT avg_high, high_vol, low_vol
+                FROM candles_5m
+                WHERE item_id = ? AND ts >= ? AND ts <= ? AND avg_high IS NOT NULL
+                """,
+                (iid, snap_ts + 300, snap_ts + 30 * 60),
+            ) as ccur:
+                crows = await ccur.fetchall()
+            if not crows:
+                if now - snap_ts > 12 * 3600:
+                    updates_30m.append((None, None, None, now, int(r["id"])))
+                continue
+            highs = [int(c["avg_high"]) for c in crows]
+            tot_hvol = sum(int(c["high_vol"] or 0) for c in crows)
+            tot_lvol = sum(int(c["low_vol"] or 0) for c in crows)
+            two_sided = tot_hvol >= 2 and tot_lvol >= 2
+            realized_sell = int(round(float(np.percentile(highs, 60)) * 0.999)) if two_sided else entry
+            tax = compute_ge_tax(realized_sell, is_exempt=exempt)
+            roi_pct = max(-15.0, min(20.0, (realized_sell - entry - tax) / float(entry) * 100.0))
+            won = 1 if (two_sided and roi_pct >= 0.25) else 0
+            updates_30m.append((realized_sell, round(roi_pct, 2), won, now, int(r["id"])))
+            graded_30m += 1
+
+        if updates_30m:
+            async with self.db.write_lock:
+                await self.db.conn.executemany(
+                    """
+                    UPDATE ml_prediction_log
+                    SET actual_30m_high = ?, actual_30m_roi_pct = ?, won_30m = ?, graded_30m_at = ?
+                    WHERE id = ?
+                    """,
+                    updates_30m,
+                )
+                await self.db.conn.commit()
 
         # 1. Grade 4h horizon (>= 4.5h matured so all 4 hourly buckets are closed)
         cutoff_4h = now - int(4.5 * 3600)
@@ -1092,7 +1151,7 @@ class Repository:
                 )
                 await self.db.conn.commit()
 
-        return {"graded_4h": graded_4h, "graded_12h": graded_12h}
+        return {"graded_30m": graded_30m, "graded_4h": graded_4h, "graded_12h": graded_12h}
 
     async def get_ml_live_accuracy(self, days: int = 14) -> dict[str, Any]:
         """Aggregate live out-of-sample ML hit rates and recent graded predictions."""
@@ -1105,6 +1164,22 @@ class Repository:
         total_logged = int(tot_row[0] or 0)
         first_ts = int(tot_row[1]) if tot_row and tot_row[1] is not None else None
         last_ts = int(tot_row[2]) if tot_row and tot_row[2] is not None else None
+
+        async with self.db.conn.execute(
+            """
+            SELECT
+                COUNT(*) AS cnt,
+                AVG(won_30m) AS win_rate,
+                AVG(actual_30m_roi_pct) AS avg_roi,
+                SUM(CASE WHEN prob_30m_pct >= 60 THEN 1 ELSE 0 END) AS hi_cnt,
+                AVG(CASE WHEN prob_30m_pct >= 60 THEN won_30m END) AS hi_win_rate,
+                AVG(CASE WHEN prob_30m_pct >= 60 THEN actual_30m_roi_pct END) AS hi_avg_roi
+            FROM ml_prediction_log
+            WHERE snapshot_ts >= ? AND won_30m IS NOT NULL
+            """,
+            (since_ts,),
+        ) as cur:
+            r30 = await cur.fetchone()
 
         async with self.db.conn.execute(
             """
@@ -1158,6 +1233,14 @@ class Repository:
             "total_logged": total_logged,
             "first_snapshot_ts": first_ts,
             "last_snapshot_ts": last_ts,
+            "horizon_30m": {
+                "graded_count": int(r30["cnt"] or 0),
+                "win_rate_pct": round(float(r30["win_rate"] or 0.0) * 100.0, 1) if r30["cnt"] else None,
+                "avg_realized_roi_pct": round(float(r30["avg_roi"] or 0.0), 2) if r30["cnt"] else None,
+                "high_conf_count": int(r30["hi_cnt"] or 0),
+                "high_conf_win_rate_pct": round(float(r30["hi_win_rate"] or 0.0) * 100.0, 1) if r30["hi_cnt"] else None,
+                "high_conf_avg_roi_pct": round(float(r30["hi_avg_roi"] or 0.0), 2) if r30["hi_cnt"] else None,
+            },
             "horizon_4h": {
                 "graded_count": int(r4["cnt"] or 0),
                 "win_rate_pct": round(float(r4["win_rate"] or 0.0) * 100.0, 1) if r4["cnt"] else None,

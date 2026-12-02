@@ -20,7 +20,12 @@ import joblib
 import numpy as np
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
 
-from app.ml.features import FEATURE_NAMES, build_training_dataset
+from app.ml.features import (
+    FEATURE_NAMES,
+    FEATURE_NAMES_5M,
+    build_5m_training_dataset,
+    build_training_dataset,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -356,11 +361,96 @@ def run_training_pipeline(
         and (ml_roi4 >= ru_roi4 or ml_roi12 >= ru_roi12)
     )
 
-    # Fit final production models on 100% of clean dataset
+    # Fit final production 4h/12h models on 100% of clean dataset
     prod_4h = _fit_hgb_binary(X, y4_win)
     prod_4h_reg = _fit_hgb_reg(X, y4_roi)
     prod_12h_cls = _fit_hgb_binary(X, y12_win)
     prod_12h_reg = _fit_hgb_reg(X, y12_roi)
+
+    # ------------------------------------------------------------------
+    # Short-Horizon (+30m Active Flip) Walk-Forward Validation & Training on candles_5m
+    # ------------------------------------------------------------------
+    prod_30m_cls = None
+    prod_30m_reg = None
+    short_30m_report: dict[str, Any] = {"status": "insufficient_data", "validated": False, "rows": 0}
+    try:
+        ds5 = build_5m_training_dataset(
+            db_path,
+            lookback_days=14,
+            min_item_candles=48,
+            min_hourly_gp_vol=min_hourly_gp_vol,
+        )
+        rows5 = int(ds5["rows"])
+        if rows5 >= 1_500:
+            X5: np.ndarray = ds5["X"]
+            ts5: np.ndarray = ds5["ts"]
+            y30_w: np.ndarray = ds5["y30_win"]
+            y30_r: np.ndarray = ds5["y30_roi"]
+            ru30: np.ndarray = ds5["rule30"]
+            cap30: np.ndarray = ds5["cap30_gp"]
+            min5 = int(ds5["min_ts"])
+            span5 = max(1, int(ds5["max_ts"]) - min5)
+            embargo5 = 30 * 60  # strict 30-minute embargo
+
+            oos5_ts: list[np.ndarray] = []
+            oos5_p30: list[np.ndarray] = []
+            oos5_yw: list[np.ndarray] = []
+            oos5_yr: list[np.ndarray] = []
+            oos5_ru: list[np.ndarray] = []
+            oos5_cap: list[np.ndarray] = []
+
+            for sf, ef in ((0.55, 0.70), (0.70, 0.85), (0.85, 1.01)):
+                t_start = min5 + int(span5 * sf)
+                t_end = min5 + int(span5 * ef)
+                tr5 = ts5 <= (t_start - embargo5)
+                te5 = (ts5 >= t_start) & (ts5 < t_end)
+                if int(np.sum(tr5)) < 400 or int(np.sum(te5)) < 150:
+                    continue
+                m30_f = _fit_hgb_binary(X5[tr5], y30_w[tr5])
+                p30_f = m30_f.predict_proba(X5[te5])[:, 1]
+                oos5_ts.append(ts5[te5])
+                oos5_p30.append(p30_f)
+                oos5_yw.append(y30_w[te5])
+                oos5_yr.append(y30_r[te5])
+                oos5_ru.append(ru30[te5])
+                oos5_cap.append(cap30[te5])
+
+            if oos5_ts:
+                a_ts5 = np.concatenate(oos5_ts)
+                a_p30 = np.concatenate(oos5_p30)
+                a_yw5 = np.concatenate(oos5_yw)
+                a_yr5 = np.concatenate(oos5_yr)
+                a_ru5 = np.concatenate(oos5_ru)
+                a_cap5 = np.concatenate(oos5_cap)
+                auc30 = _roc_auc_score(a_yw5, a_p30)
+                ru_auc30 = _roc_auc_score(a_yw5, a_ru5)
+                ml_w30, ml_roi30, _ = _eval_top_k_cycles(a_ts5, a_p30, a_yr5, a_yw5, a_cap5, step_hours=1)
+                ru_w30, ru_roi30, _ = _eval_top_k_cycles(a_ts5, a_ru5, a_yr5, a_yw5, a_cap5, step_hours=1)
+                val30 = bool(auc30 >= 0.56 and ml_roi30 >= ru_roi30 * 0.95)
+
+                prod_30m_cls = _fit_hgb_binary(X5, y30_w)
+                prod_30m_reg = _fit_hgb_reg(X5, y30_r)
+
+                g30 = _extract_gain_importances(prod_30m_cls, len(FEATURE_NAMES_5M))
+                ord30 = np.argsort(-g30)
+                short_30m_report = {
+                    "status": "ready",
+                    "validated": val30,
+                    "dataset_rows": rows5,
+                    "dataset_items": int(ds5["items"]),
+                    "auc_30m": round(auc30, 4),
+                    "rules_auc_30m": round(ru_auc30, 4),
+                    "ml_win_30m": round(ml_w30, 1),
+                    "rules_win_30m": round(ru_w30, 1),
+                    "ml_roi_30m": round(ml_roi30, 2),
+                    "rules_roi_30m": round(ru_roi30, 2),
+                    "top_features": [
+                        {"feature": FEATURE_NAMES_5M[int(i)], "importance_pct": round(float(g30[int(i)]) * 100.0, 1)}
+                        for i in ord30[:6]
+                    ],
+                }
+    except Exception as exc:
+        logger.warning("30m 5m-candle training skipped: %s", exc)
 
     bundle = {
         "m4": prod_4h,
@@ -368,6 +458,9 @@ def run_training_pipeline(
         "m12_cls": prod_12h_cls,
         "m12_reg": prod_12h_reg,
         "feature_names": FEATURE_NAMES,
+        "m30_cls": prod_30m_cls,
+        "m30_reg": prod_30m_reg,
+        "feature_names_5m": FEATURE_NAMES_5M,
     }
     tmp_path = out_dir / "models.joblib.tmp"
     final_path = out_dir / "models.joblib"
@@ -420,6 +513,7 @@ def run_training_pipeline(
         "folds": folds_summary,
         "equity_curve": equity_curve,
         "feature_importances": feature_importances,
+        "short_30m": short_30m_report,
     }
     (out_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report

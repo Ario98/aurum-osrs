@@ -264,7 +264,43 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
       ) : (
         <>
           {/* Out-of-Sample Head-to-Head KPI Comparison */}
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
+            {/* 30m Active Microstructure (5m Candles) */}
+            {report?.short_30m?.status === 'ready' && (
+              <div className="rounded-2xl border border-cyan-500/25 bg-[#0a0a0e] p-4 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-cyan-300">
+                    30m Quick Flip (5m OOS)
+                    <InfoTooltip
+                      title="30-Minute Active Flip Model"
+                      text="Trained on 5m microstructure candles (14d) with strict 30m embargo. Predicts two-sided fill execution + ≥ +0.25% post-tax profit within 30 minutes."
+                      align="left"
+                    />
+                  </span>
+                  <span className="rounded-md bg-cyan-500/12 px-2 py-0.5 text-[10px] font-mono font-bold text-cyan-200">
+                    AUC {(report.short_30m.auc_30m ?? 0).toFixed(3)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs tabular-nums">
+                  <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-2.5">
+                    <div className="text-[10px] text-cyan-300">ML 30m Picks</div>
+                    <div className="mt-0.5 text-base font-bold text-cyan-200">{report.short_30m.ml_win_30m}% win</div>
+                    <div className="text-[11px] text-cyan-200/80">
+                      {(report.short_30m.ml_roi_30m ?? 0) >= 0 ? '+' : ''}
+                      {report.short_30m.ml_roi_30m}% net ROI
+                    </div>
+                  </div>
+                  <div className="rounded-xl border border-white/[0.06] bg-[#060608] p-2.5">
+                    <div className="text-[10px] text-zinc-500">Rules Baseline</div>
+                    <div className="mt-0.5 text-base font-bold text-zinc-200">{report.short_30m.rules_win_30m}% win</div>
+                    <div className="text-[11px] text-zinc-400">
+                      {(report.short_30m.rules_roi_30m ?? 0) >= 0 ? '+' : ''}
+                      {report.short_30m.rules_roi_30m}% net ROI
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
             {/* 4h Active / Bounce */}
             <div className="rounded-2xl border border-white/[0.08] bg-[#0a0a0e] p-4 space-y-2.5">
               <div className="flex items-center justify-between">
@@ -384,7 +420,49 @@ export function MLBacktest({ onModelUpdated }: { onModelUpdated?: () => void }) 
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                {/* 30m Live Grading */}
+                {status.live_accuracy.horizon_30m && (
+                  <div className="rounded-xl border border-cyan-500/15 bg-[#060609] p-3.5">
+                    <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-cyan-300">
+                      <span>30m Quick Flip — Live</span>
+                      <span className="font-mono-num text-zinc-500">
+                        {status.live_accuracy.horizon_30m.graded_count} graded
+                      </span>
+                    </div>
+                    {status.live_accuracy.horizon_30m.graded_count === 0 ? (
+                      <div className="mt-2 text-xs text-zinc-500">
+                        Grades automatically every 35 minutes against real 5m fills.
+                      </div>
+                    ) : (
+                      <div className="mt-2 grid grid-cols-2 gap-3 text-xs font-mono-num">
+                        <div>
+                          <div className="font-sans text-[10px] text-zinc-500">All Graded</div>
+                          <div className="text-base font-bold text-zinc-100">
+                            {status.live_accuracy.horizon_30m.win_rate_pct?.toFixed(1)}% win
+                          </div>
+                          <div className="text-[11px] text-zinc-400">
+                            {(status.live_accuracy.horizon_30m.avg_realized_roi_pct ?? 0) >= 0 ? '+' : ''}
+                            {status.live_accuracy.horizon_30m.avg_realized_roi_pct?.toFixed(2)}% ROI
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-sans text-[10px] text-cyan-300">≥60% Odds</div>
+                          <div className="text-base font-bold text-emerald-400">
+                            {status.live_accuracy.horizon_30m.high_conf_win_rate_pct !== null
+                              ? `${status.live_accuracy.horizon_30m.high_conf_win_rate_pct.toFixed(1)}% win`
+                              : '—'}
+                          </div>
+                          <div className="text-[11px] text-emerald-300/80">
+                            {status.live_accuracy.horizon_30m.high_conf_avg_roi_pct !== null
+                              ? `${status.live_accuracy.horizon_30m.high_conf_avg_roi_pct >= 0 ? '+' : ''}${status.live_accuracy.horizon_30m.high_conf_avg_roi_pct.toFixed(2)}% (${status.live_accuracy.horizon_30m.high_conf_count})`
+                              : 'Waiting'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {/* 4h Live Grading */}
                 <div className="rounded-xl border border-white/[0.07] bg-[#060609] p-3.5">
                   <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-zinc-400">

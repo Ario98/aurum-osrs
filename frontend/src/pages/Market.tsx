@@ -228,12 +228,14 @@ export function Market({
             </div>
             <SortHeader field="vol_1h" label="Activity" align="left" />
             <div className="flex items-center justify-end gap-1">
-              <SortHeader field="ml_prob_12h" label="AI" />
+              <SortHeader field={preset === 'overnight' ? 'ml_prob_12h' : 'ml_prob_30m'} label={preset === 'overnight' ? 'AI 12h' : 'AI 30m'} />
               <button
                 type="button"
-                onClick={() => toggleSort('ml_pred_12h_roi')}
+                onClick={() => toggleSort(preset === 'overnight' ? 'ml_pred_12h_roi' : 'ml_pred_30m_roi')}
                 className={`text-[9px] font-semibold uppercase tracking-wider ${
-                  sortBy === 'ml_pred_12h_roi' ? 'text-cyan-300' : 'text-zinc-600 hover:text-zinc-300'
+                  sortBy === 'ml_pred_30m_roi' || sortBy === 'ml_pred_12h_roi'
+                    ? 'text-cyan-300'
+                    : 'text-zinc-600 hover:text-zinc-300'
                 }`}
               >
                 /ROI
@@ -391,35 +393,48 @@ export function Market({
                         </div>
                       </div>
 
-                      {/* 5. AI Forecast */}
+                      {/* 5. AI Forecast (leads with 30m active flip odds on Market, 12h on Big Margin) */}
                       <div className="text-right font-mono-num">
                         {ml ? (
-                          <div>
-                            <div
-                              className={`inline-flex items-center gap-1 text-xs font-bold ${
-                                ml.prob_12h_pct >= 62
-                                  ? 'text-cyan-300'
-                                  : ml.prob_12h_pct <= 38
-                                    ? 'text-rose-400'
-                                    : 'text-zinc-300'
-                              }`}
-                            >
-                              <Brain className="h-3 w-3" />
-                              {ml.prob_12h_pct.toFixed(0)}%
-                            </div>
-                            <div
-                              className={`text-[10px] ${
-                                ml.pred_12h_roi_pct >= 0.5
-                                  ? 'text-emerald-400/90'
-                                  : ml.pred_12h_roi_pct < 0
-                                    ? 'text-rose-400/90'
-                                    : 'text-zinc-500'
-                              }`}
-                            >
-                              {ml.pred_12h_roi_pct >= 0 ? '+' : ''}
-                              {ml.pred_12h_roi_pct.toFixed(1)}%
-                            </div>
-                          </div>
+                          (() => {
+                            const use12h = preset === 'overnight';
+                            const has30 = !use12h && ml.prob_30m_pct !== null && ml.prob_30m_pct !== undefined;
+                            const prob = has30 ? (ml.prob_30m_pct as number) : use12h ? ml.prob_12h_pct : ml.prob_4h_pct;
+                            const roi = has30
+                              ? (ml.pred_30m_roi_pct ?? 0)
+                              : use12h
+                                ? ml.pred_12h_roi_pct
+                                : (ml.pred_4h_roi_pct ?? ml.pred_12h_roi_pct);
+                            const tag = has30 ? '30m' : use12h ? '12h' : '4h';
+                            return (
+                              <div title={`AI ${tag} post-tax flip odds: ${prob.toFixed(0)}% (est. ${roi >= 0 ? '+' : ''}${roi.toFixed(1)}% ROI)`}>
+                                <div
+                                  className={`inline-flex items-center gap-1 text-xs font-bold ${
+                                    prob >= 62
+                                      ? 'text-cyan-300'
+                                      : prob <= 38
+                                        ? 'text-rose-400'
+                                        : 'text-zinc-300'
+                                  }`}
+                                >
+                                  <Brain className="h-3 w-3" />
+                                  {prob.toFixed(0)}%
+                                </div>
+                                <div
+                                  className={`text-[10px] ${
+                                    roi >= 0.3
+                                      ? 'text-emerald-400/90'
+                                      : roi < 0
+                                        ? 'text-rose-400/90'
+                                        : 'text-zinc-500'
+                                  }`}
+                                >
+                                  {tag} · {roi >= 0 ? '+' : ''}
+                                  {roi.toFixed(1)}%
+                                </div>
+                              </div>
+                            );
+                          })()
                         ) : (
                           <span className="text-[10px] text-zinc-600">—</span>
                         )}

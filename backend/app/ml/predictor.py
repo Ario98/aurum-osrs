@@ -13,15 +13,20 @@ from typing import Any, Awaitable, Callable, Optional
 
 import numpy as np
 
-from app.ml.features import FEATURE_NAMES, extract_live_features
+from app.ml.features import (
+    FEATURE_NAMES,
+    FEATURE_NAMES_5M,
+    extract_live_5m_features,
+    extract_live_features,
+)
 
 logger = logging.getLogger(__name__)
 
 
 @dataclass(slots=True)
 class MLPrediction:
-    prob_4h_win: float             # 0.0 .. 1.0 (active flip / bounce win probability)
-    prob_12h_win: float            # 0.0 .. 1.0 (overnight flip win probability)
+    prob_4h_win: float             # 0.0 .. 1.0 (intraday 4h flip / bounce win probability)
+    prob_12h_win: float            # 0.0 .. 1.0 (overnight 12h flip win probability)
     pred_4h_roi_pct: float         # predicted post-2%-tax 4h net ROI %
     pred_12h_roi_pct: float        # predicted post-2%-tax 12h net ROI %
     target_4h_price: Optional[int] = None
@@ -30,9 +35,20 @@ class MLPrediction:
     band_high_4h: Optional[int] = None
     band_low_12h: Optional[int] = None
     band_high_12h: Optional[int] = None
+    # Short-horizon (+30m active quick-flip microstructure model on 5m candles)
+    prob_30m_win: Optional[float] = None
+    pred_30m_roi_pct: Optional[float] = None
+    target_30m_price: Optional[int] = None
+    band_low_30m: Optional[int] = None
+    band_high_30m: Optional[int] = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "prob_30m_pct": round(self.prob_30m_win * 100.0, 1) if self.prob_30m_win is not None else None,
+            "pred_30m_roi_pct": round(self.pred_30m_roi_pct, 2) if self.pred_30m_roi_pct is not None else None,
+            "target_30m_price": self.target_30m_price,
+            "band_low_30m": self.band_low_30m,
+            "band_high_30m": self.band_high_30m,
             "prob_4h_pct": round(self.prob_4h_win * 100.0, 1),
             "prob_12h_pct": round(self.prob_12h_win * 100.0, 1),
             "pred_4h_roi_pct": round(self.pred_4h_roi_pct, 2),
@@ -61,6 +77,8 @@ class MLPredictor:
 
     def __init__(self, models_dir: Path) -> None:
         self.models_dir = models_dir
+        self._m30_cls: Any = None
+        self._m30_reg: Any = None
         self._m4: Any = None
         self._m4_reg: Any = None
         self._m12_cls: Any = None
@@ -115,10 +133,17 @@ class MLPredictor:
             self._m4_reg = bundle.get("m4_reg")
             self._m12_cls = bundle["m12_cls"]
             self._m12_reg = bundle["m12_reg"]
+            if bundle.get("feature_names_5m") == FEATURE_NAMES_5M and bundle.get("m30_cls") is not None:
+                self._m30_cls = bundle.get("m30_cls")
+                self._m30_reg = bundle.get("m30_reg")
+            else:
+                self._m30_cls = None
+                self._m30_reg = None
             logger.info(
-                "Loaded GBDT models from %s (validated=%s)",
+                "Loaded GBDT models from %s (validated=%s, has_30m=%s)",
                 bundle_path,
                 self.validated,
+                self._m30_cls is not None,
             )
             return True
         except Exception as exc:
@@ -148,12 +173,32 @@ class MLPredictor:
         else:
             r4 = np.clip(r12 * 0.55, -12.0, 20.0)
 
+        # Optional +30m active microstructure batch inference on in-memory 5m candles
+        short_map: dict[int, tuple[float, float]] = {}
+        if self._m30_cls is not None:
+            ids5, X5 = extract_live_5m_features(state)
+            if len(ids5) > 0:
+                p30_arr = np.clip(self._m30_cls.predict_proba(X5)[:, 1], 0.01, 0.99)
+                if self._m30_reg is not None:
+                    r30_arr = np.clip(self._m30_reg.predict(X5), -8.0, 12.0)
+                else:
+                    r30_arr = np.zeros(len(ids5), dtype=np.float64)
+                for j, iid5 in enumerate(ids5):
+                    short_map[iid5] = (float(p30_arr[j]), float(r30_arr[j]))
+
         preds: dict[int, MLPrediction] = {}
         for idx, item_id in enumerate(item_ids):
             roi4 = float(r4[idx])
             roi12 = float(r12[idx])
             m = state.metrics.get(item_id)
             t4 = t12 = b_lo4 = b_hi4 = b_lo12 = b_hi12 = None
+            p30: Optional[float] = None
+            roi30: Optional[float] = None
+            t30 = b_lo30 = b_hi30 = None
+            s30 = short_map.get(item_id)
+            if s30 is not None:
+                p30, roi30 = s30
+
             if m and (m.suggested_buy or m.low):
                 entry = int(m.suggested_buy or m.low)
                 t4 = _invert_post_tax_target(entry, roi4, bool(m.is_tax_exempt))
@@ -165,6 +210,11 @@ class MLPredictor:
                 b_hi4 = max(t4 + 1, int(round(t4 * (1.0 + s4 / 100.0))))
                 b_lo12 = max(1, int(round(t12 * (1.0 - s12 / 100.0))))
                 b_hi12 = max(t12 + 1, int(round(t12 * (1.0 + s12 / 100.0))))
+                if roi30 is not None:
+                    t30 = _invert_post_tax_target(entry, roi30, bool(m.is_tax_exempt))
+                    s30_band = max(0.2, min(3.0, vol_pct * 0.28))
+                    b_lo30 = max(1, int(round(t30 * (1.0 - s30_band / 100.0))))
+                    b_hi30 = max(t30 + 1, int(round(t30 * (1.0 + s30_band / 100.0))))
 
             preds[item_id] = MLPrediction(
                 prob_4h_win=float(p4[idx]),
@@ -177,6 +227,11 @@ class MLPredictor:
                 band_high_4h=b_hi4,
                 band_low_12h=b_lo12,
                 band_high_12h=b_hi12,
+                prob_30m_win=p30,
+                pred_30m_roi_pct=roi30,
+                target_30m_price=t30,
+                band_low_30m=b_lo30,
+                band_high_30m=b_hi30,
             )
 
         self.predictions = preds

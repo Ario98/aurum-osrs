@@ -206,6 +206,18 @@ class Database:
             await self._conn.execute(
                 "ALTER TABLE active_slots ADD COLUMN flip_mode TEXT NOT NULL DEFAULT 'active'"
             )
+        async with self._conn.execute("PRAGMA table_info(ml_prediction_log)") as cur:
+            ml_cols = {row[1] for row in await cur.fetchall()}
+        for col_name, col_def in (
+            ("prob_30m_pct", "REAL"),
+            ("pred_30m_roi_pct", "REAL"),
+            ("actual_30m_high", "INTEGER"),
+            ("actual_30m_roi_pct", "REAL"),
+            ("won_30m", "INTEGER"),
+            ("graded_30m_at", "INTEGER"),
+        ):
+            if col_name not in ml_cols:
+                await self._conn.execute(f"ALTER TABLE ml_prediction_log ADD COLUMN {col_name} {col_def}")
         await self._conn.commit()
         logger.info("Connected to SQLite WAL database at %s", self.db_path)
 

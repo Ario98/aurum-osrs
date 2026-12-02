@@ -339,6 +339,7 @@ class CollectorService:
                         self.state.recompute_all_metrics()
                         if self.ml_predictor is not None and self.ml_predictor.loaded:
                             self.ml_predictor.refresh_predictions(self.state)
+                            await self.repo.grade_ml_snapshots()
                         logger.debug("Ingested 5m candle bucket %d (%d items)", actual_ts, len(data))
                 except Exception as exc:
                     logger.warning("5m poll failed for %d: %s", closed_5m, exc)
