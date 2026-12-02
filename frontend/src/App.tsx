@@ -1,23 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Activity,
-  Bell,
+  Check,
   ChevronDown,
   Coins,
+  Flame,
   FlaskConical,
   HelpCircle,
   Lock,
   LogOut,
   Moon,
-  Search,
+  RefreshCw,
   Settings as SettingsIcon,
-  Star,
-  Volume2,
-  VolumeX,
   Zap,
 } from 'lucide-react';
 import { api } from './api/client';
-import { AlertDrawer, AlertToastStack } from './components/AlertToast';
 import {
   AurumMark,
   AurumWordmark,
@@ -30,32 +27,23 @@ import { HeaderSearch } from './components/HeaderSearch';
 import { HelpModal } from './components/HelpModal';
 import { WatchRibbon } from './components/WatchRibbon';
 import { useMarketSocket } from './hooks/useMarketSocket';
-import { CommandCenter } from './pages/CommandCenter';
+import { Market } from './pages/Market';
 import type { SettingsSubTab } from './pages/Settings';
+import type { MarketStatus, WatchlistItem } from './types';
+import { formatGp, parseGpInput } from './utils/format';
 
 const Arbitrage = lazy(() => import('./pages/Arbitrage').then((m) => ({ default: m.Arbitrage })));
+const Drops = lazy(() => import('./pages/Drops').then((m) => ({ default: m.Drops })));
 const ItemDetail = lazy(() => import('./pages/ItemDetail').then((m) => ({ default: m.ItemDetail })));
 const Overnight = lazy(() => import('./pages/Overnight').then((m) => ({ default: m.Overnight })));
-const Scanner = lazy(() => import('./pages/Scanner').then((m) => ({ default: m.Scanner })));
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })));
-const Watchlist = lazy(() => import('./pages/Watchlist').then((m) => ({ default: m.Watchlist })));
-import type {
-  AlertItem,
-  MarketStatus,
-  StrategyMode,
-  TradeCallsResponse,
-  UserSettings,
-  WatchlistItem,
-} from './types';
-import { formatGp, parseGpInput, playAlertChime } from './utils/format';
 
-type NavTab = 'command' | 'overnight' | 'watchlist' | 'scanner' | 'arbitrage' | 'settings';
+type NavTab = 'market' | 'drops' | 'overnight' | 'arbitrage' | 'settings';
 
 const TAB_LABELS: Record<NavTab, string> = {
-  command: 'Trade Calls',
+  market: 'Market',
+  drops: 'Drops',
   overnight: 'Overnight',
-  watchlist: 'Watchlist',
-  scanner: 'Scanner',
   arbitrage: 'Arbitrage',
   settings: 'Settings',
 };
@@ -82,33 +70,26 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<NavTab>('command');
-  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('general');
+  const [activeTab, setActiveTab] = useState<NavTab>('market');
+  const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('ml');
   const [status, setStatus] = useState<MarketStatus | null>(null);
 
-  // User trading state
+  // Trading preferences
   const [cashStack, setCashStack] = useState(25_000_000);
   const [cashMenuOpen, setCashMenuOpen] = useState(false);
   const [cashDraft, setCashDraft] = useState('25.00M');
   const cashMenuRef = useRef<HTMLDivElement | null>(null);
 
-  const [mode, setMode] = useState<StrategyMode>('auto_mix');
   const [members, setMembers] = useState(true);
   const [mlBoost, setMlBoost] = useState(true);
-  const [soundEnabled, setSoundEnabled] = useState(true);
 
-  const [tradeData, setTradeData] = useState<TradeCallsResponse | null>(null);
-  const [loadingTrades, setLoadingTrades] = useState(false);
   const [watchlistItems, setWatchlistItems] = useState<WatchlistItem[]>([]);
-  const [alerts, setAlerts] = useState<AlertItem[]>([]);
-  const [toasts, setToasts] = useState<AlertItem[]>([]);
-  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
+  const [starredIds, setStarredIds] = useState<Set<number>>(new Set());
   const [helpOpen, setHelpOpen] = useState(false);
   const [selectedItemId, setSelectedItemId] = useState<number | null>(() => parseItemIdFromPath());
-
   const [tickVersion, setTickVersion] = useState(0);
-  const [watchlistVersion, setWatchlistVersion] = useState(0);
-  const [starredIds, setStarredIds] = useState<Set<number>>(new Set());
+  const [refreshing, setRefreshing] = useState(false);
+  const [justRefreshed, setJustRefreshed] = useState(false);
 
   const openItemPage = useCallback((id: number) => {
     setSelectedItemId(id);
@@ -133,7 +114,7 @@ export default function App() {
     }
   }, []);
 
-  // Keep browser Back / Forward buttons synced with /item/<id>
+  // Keep browser Back / Forward synced with /item/<id>
   useEffect(() => {
     const onPopState = () => {
       setSelectedItemId(parseItemIdFromPath());
@@ -176,71 +157,51 @@ export default function App() {
     }
   }, []);
 
-  const refreshTradeCalls = useCallback(async () => {
-    setLoadingTrades(true);
-    try {
-      const res = await api.tradeCalls({ cash_stack: cashStack, mode, members, count: 12, ml_boost: mlBoost });
-      setTradeData(res);
-    } catch {
-      // ignore
-    } finally {
-      setLoadingTrades(false);
-    }
-  }, [cashStack, mode, members, mlBoost]);
-
-  const refreshAlerts = useCallback(async () => {
-    try {
-      const res = await api.alerts(50);
-      setAlerts(res.alerts);
-    } catch {
-      // ignore
-    }
-  }, []);
-
   const refreshWatchlist = useCallback(async () => {
     try {
       const res = await api.watchlist();
       setWatchlistItems(res.items);
       setStarredIds(new Set(res.items.map((w) => w.item_id)));
-      setWatchlistVersion((v) => v + 1);
     } catch {
       // ignore
     }
   }, []);
 
   const handleManualRefresh = useCallback(async () => {
-    setLoadingTrades(true);
+    if (refreshing) return;
+    setRefreshing(true);
+    setJustRefreshed(false);
+    const minSpin = new Promise((r) => window.setTimeout(r, 450));
     try {
-      await api.refreshMarket().catch(() => {});
-      await Promise.all([refreshTradeCalls(), refreshWatchlist(), refreshStatus()]);
+      await Promise.all([
+        api.refreshMarket().catch(() => {}),
+        refreshWatchlist(),
+        refreshStatus(),
+        minSpin,
+      ]);
+      setTickVersion((v) => v + 1);
+      setJustRefreshed(true);
+      window.setTimeout(() => setJustRefreshed(false), 1200);
     } finally {
-      setLoadingTrades(false);
+      setRefreshing(false);
     }
-  }, [refreshTradeCalls, refreshWatchlist, refreshStatus]);
+  }, [refreshing, refreshWatchlist, refreshStatus]);
 
   useEffect(() => {
     if (!authenticated) return;
     api.settings().then((s) => {
       setCashStack(s.cash_stack);
       setMembers(s.members);
-      setMode(s.default_mode);
-      setSoundEnabled(s.sound_enabled);
     });
     refreshStatus();
-    refreshAlerts();
     refreshWatchlist();
-  }, [authenticated, refreshStatus, refreshAlerts, refreshWatchlist]);
+  }, [authenticated, refreshStatus, refreshWatchlist]);
 
   useEffect(() => {
     if (!authenticated || status?.ready) return;
     const id = window.setInterval(refreshStatus, 3000);
     return () => window.clearInterval(id);
   }, [authenticated, status?.ready, refreshStatus]);
-
-  useEffect(() => {
-    if (!authenticated) return;
-    refreshTradeCalls();
-  }, [authenticated, refreshTradeCalls, tickVersion]);
 
   const { connected } = useMarketSocket(authenticated, {
     onMarketTick: () => {
@@ -252,16 +213,6 @@ export default function App() {
       refreshStatus();
       refreshWatchlist();
       setTickVersion((v) => v + 1);
-    },
-    onAlert: (alert) => {
-      setAlerts((prev) => [alert, ...prev.slice(0, 49)]);
-      setToasts((prev) => [alert, ...prev.slice(0, 3)]);
-      if (soundEnabled) {
-        playAlertChime(alert.severity);
-      }
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((t) => t.id !== alert.id));
-      }, 9000);
     },
   });
 
@@ -299,8 +250,8 @@ export default function App() {
       await api.upsertWatchlist({
         item_id: item.id,
         item_name: item.name,
-        buy_below: item.low ? Math.max(1, Math.round(item.low * 0.97)) : null,
-        discord_notify: true,
+        buy_below: null,
+        discord_notify: false,
       });
     }
     await refreshWatchlist();
@@ -309,13 +260,6 @@ export default function App() {
   const handleRemoveWatch = async (itemId: number) => {
     await api.deleteWatchlist(itemId);
     await refreshWatchlist();
-  };
-
-  const handleSettingsSaved = (s: UserSettings) => {
-    setCashStack(s.cash_stack);
-    setMembers(s.members);
-    setMode(s.default_mode);
-    setSoundEnabled(s.sound_enabled);
   };
 
   if (!authChecked) {
@@ -337,9 +281,7 @@ export default function App() {
           <div className="flex items-center gap-3">
             <AurumMark className="h-11 w-11 shrink-0 shadow-[0_0_24px_rgba(245,158,11,0.18)] rounded-xl" />
             <div>
-              <div className="flex items-center gap-2">
-                <AurumWordmark size="md" />
-              </div>
+              <AurumWordmark size="md" />
               <p className="text-xs text-zinc-500">{BRAND_SUBTITLE} · Private access</p>
             </div>
           </div>
@@ -374,12 +316,11 @@ export default function App() {
   }
 
   const navItems: { key: NavTab; label: string; shortLabel: string; icon: React.ReactNode }[] = [
-    { key: 'command', label: 'Trade Calls', shortLabel: 'Trade', icon: <Zap className="h-[18px] w-[18px]" /> },
+    { key: 'market', label: 'Market', shortLabel: 'Market', icon: <Zap className="h-[18px] w-[18px]" /> },
+    { key: 'drops', label: 'Drops & Dumps', shortLabel: 'Drops', icon: <Flame className="h-[18px] w-[18px]" /> },
     { key: 'overnight', label: 'Overnight', shortLabel: 'Night', icon: <Moon className="h-[18px] w-[18px]" /> },
-    { key: 'watchlist', label: 'Watchlist & Alerts', shortLabel: 'Watch', icon: <Star className="h-[18px] w-[18px]" /> },
-    { key: 'scanner', label: 'Market Scanner', shortLabel: 'Scan', icon: <Search className="h-[18px] w-[18px]" /> },
     { key: 'arbitrage', label: 'Arbitrage', shortLabel: 'Arb', icon: <FlaskConical className="h-[18px] w-[18px]" /> },
-    { key: 'settings', label: 'Settings & System', shortLabel: 'Settings', icon: <SettingsIcon className="h-[18px] w-[18px]" /> },
+    { key: 'settings', label: 'ML & System', shortLabel: 'System', icon: <SettingsIcon className="h-[18px] w-[18px]" /> },
   ];
 
   return (
@@ -387,16 +328,14 @@ export default function App() {
       {/* Desktop Slim Left Icon Rail */}
       <aside className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[68px] flex-col items-center justify-between border-r border-white/[0.07] bg-[#07070a]/95 py-3.5 backdrop-blur-xl">
         <div className="flex flex-col items-center gap-5 w-full px-2">
-          {/* Logo Mark */}
           <button
-            onClick={() => navigateTab('command')}
+            onClick={() => navigateTab('market')}
             className="group flex h-10 w-10 items-center justify-center rounded-xl shadow-[0_0_24px_rgba(245,158,11,0.16)] transition hover:scale-105 hover:shadow-[0_0_28px_rgba(245,158,11,0.3)]"
             title={`${BRAND_NAME} — ${BRAND_SUBTITLE}`}
           >
             <AurumMark className="h-10 w-10" />
           </button>
 
-          {/* Navigation Icons */}
           <nav className="flex flex-col items-center gap-1.5 w-full">
             {navItems.map((n) => {
               const active = selectedItemId === null && activeTab === n.key;
@@ -436,7 +375,7 @@ export default function App() {
                 : status?.health_status === 'degraded'
                   ? `Degraded: ${status.health_issues?.join(' · ') || 'Check System Health'}`
                   : status?.ready
-                    ? `Live · ${status.items_tracked.toLocaleString()} items · ${status.last_recompute_ms}ms (click for Data Health)`
+                    ? `Live · ${status.items_tracked.toLocaleString()} items · ${status.last_recompute_ms}ms`
                     : 'Bootstrapping...'
             }
           >
@@ -469,13 +408,12 @@ export default function App() {
 
       {/* Main Column */}
       <div className="flex flex-1 flex-col md:pl-[68px] min-w-0 pb-16 md:pb-0">
-        {/* Persistent Top Command Bar */}
+        {/* Persistent Top Command Bar (Notification-Free) */}
         <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#060609]/85 backdrop-blur-xl">
           <div className="mx-auto flex h-14 max-w-[1520px] items-center justify-between gap-3 px-4">
-            {/* Left: Brand Wordmark + Ctrl+K Instant Search Trigger */}
             <div className="flex flex-1 min-w-0 items-center gap-3">
               <button
-                onClick={() => navigateTab('command')}
+                onClick={() => navigateTab('market')}
                 className="flex shrink-0 items-center gap-2 rounded-lg py-1 pr-1 text-left transition hover:opacity-90"
                 title={`${BRAND_NAME} — ${BRAND_SUBTITLE}`}
               >
@@ -494,9 +432,8 @@ export default function App() {
               />
             </div>
 
-            {/* Right: Smart Health Pill, Cash Stack, Members Toggle, Alerts */}
             <div className="flex items-center gap-2 shrink-0">
-              {/* Clickable Smart Health Status Pill -> Settings > System & Data Health */}
+              {/* Live Health Pill */}
               <button
                 onClick={() => {
                   navigateTab('settings');
@@ -509,13 +446,7 @@ export default function App() {
                       ? 'border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/15'
                       : 'border-white/[0.08] bg-[#0c0c10] text-zinc-300 hover:border-white/[0.18]'
                 }`}
-                title={
-                  !connected
-                    ? 'WebSocket disconnected — click to inspect System & Data Health'
-                    : status?.health_status === 'degraded'
-                      ? `Degraded: ${status.health_issues?.join(' · ') || 'Check System Health'}`
-                      : 'System & Data Health (click to open)'
-                }
+                title="System & Data Health"
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
@@ -610,16 +541,26 @@ export default function App() {
                 {members ? 'P2P' : 'F2P'}
               </button>
 
-              {/* Sound Chime */}
+              {/* Global Live Refresh */}
               <button
-                onClick={() => setSoundEnabled((s) => !s)}
-                className="rounded-xl border border-white/[0.08] bg-[#0c0c10] p-2 text-zinc-400 hover:text-zinc-100"
-                title={soundEnabled ? 'Mute alert chime' : 'Enable alert chime'}
+                type="button"
+                onClick={handleManualRefresh}
+                disabled={refreshing}
+                className={`rounded-xl border p-2 transition ${
+                  justRefreshed
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400'
+                    : 'border-white/[0.08] bg-[#0c0c10] text-zinc-400 hover:border-white/[0.18] hover:text-zinc-100'
+                }`}
+                title="Refresh live GE prices now"
               >
-                {soundEnabled ? <Volume2 className="h-3.5 w-3.5 text-emerald-400" /> : <VolumeX className="h-3.5 w-3.5" />}
+                {justRefreshed ? (
+                  <Check className="h-3.5 w-3.5" />
+                ) : (
+                  <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin text-amber-300' : ''}`} />
+                )}
               </button>
 
-              {/* Guide & Glossary Help Modal */}
+              {/* Guide & Glossary */}
               <button
                 onClick={() => setHelpOpen(true)}
                 className="rounded-xl border border-white/[0.08] bg-[#0c0c10] p-2 text-zinc-400 hover:border-white/[0.18] hover:text-amber-300 transition"
@@ -627,25 +568,11 @@ export default function App() {
               >
                 <HelpCircle className="h-3.5 w-3.5" />
               </button>
-
-              {/* Alerts Bell */}
-              <button
-                onClick={() => setAlertDrawerOpen(true)}
-                className="relative rounded-xl border border-white/[0.08] bg-[#0c0c10] p-2 text-zinc-300 hover:text-white"
-                title="Alerts Feed"
-              >
-                <Bell className="h-3.5 w-3.5" />
-                {alerts.length > 0 && (
-                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-bold text-zinc-950">
-                    {Math.min(99, alerts.length)}
-                  </span>
-                )}
-              </button>
             </div>
           </div>
         </header>
 
-        {/* Persistent Live Watch Ticker Bar (pinned via ★ Watch anywhere) */}
+        {/* Persistent Live Watch Ticker Bar */}
         <WatchRibbon
           items={watchlistItems}
           activeItemId={selectedItemId}
@@ -664,10 +591,10 @@ export default function App() {
           </div>
         )}
 
-        {/* Main Workspace Canvas — aligned identically to Header & Watch Bar */}
+        {/* Main Workspace Canvas */}
         <main
           className={`mx-auto w-full max-w-[1520px] flex-1 px-4 ${
-            selectedItemId !== null ? 'py-4' : 'py-6'
+            selectedItemId !== null ? 'py-4' : 'py-5'
           }`}
         >
           <Suspense
@@ -688,23 +615,30 @@ export default function App() {
               />
             ) : (
               <>
-                {activeTab === 'command' && (
-                  <CommandCenter
+                {activeTab === 'market' && (
+                  <Market
+                    cashStack={cashStack}
                     members={members}
-                    tickVersion={tickVersion}
-                    mode={mode}
-                    onChangeMode={setMode}
                     mlBoost={mlBoost}
                     onToggleMlBoost={() => setMlBoost((b) => !b)}
-                    tradeData={tradeData}
+                    tickVersion={tickVersion}
                     starredIds={starredIds}
-                    loading={loadingTrades}
                     onToggleWatch={handleToggleWatch}
                     onOpenChart={openItemPage}
                     onOpenMlLab={() => {
                       navigateTab('settings');
                       setSettingsSubTab('ml');
                     }}
+                  />
+                )}
+
+                {activeTab === 'drops' && (
+                  <Drops
+                    members={members}
+                    tickVersion={tickVersion}
+                    starredIds={starredIds}
+                    onToggleWatch={handleToggleWatch}
+                    onOpenChart={openItemPage}
                   />
                 )}
 
@@ -725,25 +659,6 @@ export default function App() {
                   />
                 )}
 
-                {activeTab === 'watchlist' && (
-                  <Watchlist
-                    tickVersion={tickVersion}
-                    watchlistVersion={watchlistVersion}
-                    onWatchlistChanged={refreshWatchlist}
-                    onOpenChart={openItemPage}
-                  />
-                )}
-
-                {activeTab === 'scanner' && (
-                  <Scanner
-                    members={members}
-                    tickVersion={tickVersion}
-                    starredIds={starredIds}
-                    onToggleWatch={handleToggleWatch}
-                    onOpenChart={openItemPage}
-                  />
-                )}
-
                 {activeTab === 'arbitrage' && (
                   <Arbitrage members={members} tickVersion={tickVersion} onOpenChart={openItemPage} />
                 )}
@@ -752,7 +667,6 @@ export default function App() {
                   <Settings
                     activeSubTab={settingsSubTab}
                     onChangeSubTab={setSettingsSubTab}
-                    onSettingsSaved={handleSettingsSaved}
                     onModelUpdated={() => setTickVersion((v) => v + 1)}
                   />
                 )}
@@ -782,8 +696,8 @@ export default function App() {
         </footer>
       </div>
 
-      {/* Mobile / iPhone Fixed Bottom Navigation Bar */}
-      <nav className="md:hidden fixed inset-x-0 bottom-0 z-40 grid grid-cols-6 border-t border-white/[0.08] bg-[#07070a]/95 px-1 py-1.5 backdrop-blur-xl">
+      {/* Mobile Bottom Navigation Bar (5 clean tabs) */}
+      <nav className="md:hidden fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-white/[0.08] bg-[#07070a]/95 px-1 py-1.5 backdrop-blur-xl">
         {navItems.map((n) => {
           const active = selectedItemId === null && activeTab === n.key;
           return (
@@ -801,22 +715,7 @@ export default function App() {
         })}
       </nav>
 
-      {/* Modals & Overlays */}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
-      <AlertDrawer
-        open={alertDrawerOpen}
-        alerts={alerts}
-        onClose={() => setAlertDrawerOpen(false)}
-        onOpenItem={(id) => {
-          setAlertDrawerOpen(false);
-          openItemPage(id);
-        }}
-      />
-      <AlertToastStack
-        toasts={toasts}
-        onDismiss={(id) => setToasts((prev) => prev.filter((t) => t.id !== id))}
-        onOpenItem={openItemPage}
-      />
     </div>
   );
 }

@@ -2,9 +2,11 @@ import type {
   AlertItem,
   ArbitrageSummary,
   ChartPoint,
+  DropsResponse,
   ItemMetrics,
   MarketPulseResponse,
   MarketStatus,
+  MLMeta,
   MLStatusResponse,
   OvernightResponse,
   OvernightStyle,
@@ -98,11 +100,15 @@ export const api = {
     q?: string;
     preset?: ScannerPreset;
     members?: boolean;
+    cash_stack?: number;
     min_price?: number;
     max_price?: number;
     min_vol_24h?: number;
     min_roi?: number;
     min_safety?: number;
+    tax_exempt_only?: boolean;
+    min_ml_prob?: number;
+    ml_boost?: boolean;
     hide_stale?: boolean;
     sort_by?: string;
     sort_dir?: 'asc' | 'desc';
@@ -112,9 +118,25 @@ export const api = {
     Object.entries(params).forEach(([k, v]) => {
       if (v !== undefined && v !== '' && v !== null) sp.set(k, String(v));
     });
-    return request<{ total_matched: number; recompute_ms: number; items: ItemMetrics[] }>(
+    return request<{ total_matched: number; recompute_ms: number; ml_meta?: MLMeta; items: ItemMetrics[] }>(
       `/api/market/scanner?${sp.toString()}`,
     );
+  },
+  drops: (params: {
+    q?: string;
+    members?: boolean;
+    freshness?: 'fresh' | 'active' | 'all';
+    min_drop_pct?: number;
+    min_vol_24h?: number;
+    sort_by?: string;
+    sort_dir?: 'asc' | 'desc';
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    Object.entries(params).forEach(([k, v]) => {
+      if (v !== undefined && v !== '' && v !== null) sp.set(k, String(v));
+    });
+    return request<DropsResponse>(`/api/market/drops?${sp.toString()}`);
   },
   itemDetail: (id: number) => request<ItemMetrics>(`/api/market/items/${id}`),
   itemChart: (id: number, window: 'live' | '6h' | '24h' | '7d' | '30d' | '90d' | '1y') =>

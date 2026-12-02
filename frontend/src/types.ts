@@ -2,7 +2,8 @@ import type { Entitlements } from './config/features';
 
 export type StrategyMode = 'auto_mix' | 'fast_flip' | 'overnight' | 'dump_sniper' | 'alch_floor';
 export type OvernightStyle = 'balanced' | 'safe' | 'high_margin';
-export type ScannerPreset = 'all' | 'fast_flip' | 'overnight' | 'dump_sniper' | 'alch_floor' | 'tax_exempt' | 'mega_rares';
+export type ScannerPreset = 'top_flips' | 'all' | 'fast_flip' | 'overnight' | 'dump_sniper' | 'alch_floor' | 'tax_exempt' | 'mega_rares';
+export type DumpFreshness = 'FRESH' | 'ACTIVE' | 'AGING' | 'STALE' | 'NONE';
 
 export interface MarketStatus {
   ready: boolean;
@@ -176,6 +177,10 @@ export interface ItemMetrics {
   dump_bounce_reason?: string;
   dump_conservative_target?: number | null;
   dump_full_target?: number | null;
+  dump_age_sec?: number | null;
+  dump_freshness?: DumpFreshness;
+  bank_est_profit?: number;
+  bank_est_qty?: number;
   est_fill_minutes_limit: number;
   est_gp_per_hour_limit: number;
   flip_sharpe: number;
@@ -523,6 +528,54 @@ export interface WatchlistItem {
   sparkline_24h?: number[];
   ml?: MLPrediction | null;
   triggered: string[];
+}
+
+export interface DropItem {
+  id: number;
+  name: string;
+  icon: string;
+  buy_limit: number;
+  is_tax_exempt: boolean;
+  is_mega_rare_capped: boolean;
+  low: number;
+  high: number | null;
+  low_age_sec: number | null;
+  high_age_sec: number | null;
+  dump_timeframe: string;
+  dump_baseline_vwap: number;
+  dump_drop_pct: number;
+  dump_age_sec: number | null;
+  dump_freshness: DumpFreshness;
+  dump_bounce_outlook: 'HIGH' | 'MEDIUM' | 'LOW' | 'NONE';
+  dump_bounce_reason: string;
+  target_price: number;
+  full_target_price: number | null;
+  rebound_net_unit: number;
+  rebound_roi_pct: number;
+  vol_5m: number;
+  vol_1h: number;
+  vol_1h_high: number;
+  vol_1h_low: number;
+  vol_24h: number;
+  volume_spike_ratio: number;
+  ofi_5m: number;
+  ofi_1h: number;
+  flow_status: 'BOUNCING' | 'STABILIZING' | 'BLEEDING';
+  safety_score: number;
+  freshness_score: number;
+  ml?: MLPrediction | null;
+}
+
+export interface DropsResponse {
+  timestamp: number;
+  total_matched: number;
+  counts: {
+    fresh: number;
+    active: number;
+    aging: number;
+    stale: number;
+  };
+  drops: DropItem[];
 }
 
 export interface MarketPulseItem {

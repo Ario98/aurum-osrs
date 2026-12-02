@@ -513,3 +513,13 @@ def test_market_pulse_and_watchlist_sparkline():
     assert res.status_code == 200
     body = res.json()
     assert "volume_spikes" in body and "fresh_dumps" in body and "buying_pressure" in body
+
+    drops_res = client.get("/api/market/drops?members=true&freshness=all&min_drop_pct=2.0")
+    assert drops_res.status_code == 200
+    drops_body = drops_res.json()
+    assert "drops" in drops_body and "counts" in drops_body
+
+    scan_res = client.get("/api/market/scanner?preset=top_flips&cash_stack=25000000")
+    assert scan_res.status_code == 200
+    scan_body = scan_res.json()
+    assert "items" in scan_body and "ml_meta" in scan_body

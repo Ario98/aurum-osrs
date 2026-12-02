@@ -137,6 +137,8 @@ class ItemMetrics:
     dump_bounce_reason: str
     dump_conservative_target: Optional[int]
     dump_full_target: Optional[int]
+    dump_age_sec: Optional[int]
+    dump_freshness: str  # FRESH | ACTIVE | AGING | STALE | NONE
 
     # Liquidity, safety & alch floor
     est_fill_minutes_limit: float
@@ -221,6 +223,8 @@ class ItemMetrics:
             "dump_bounce_reason": self.dump_bounce_reason,
             "dump_conservative_target": self.dump_conservative_target,
             "dump_full_target": self.dump_full_target,
+            "dump_age_sec": self.dump_age_sec,
+            "dump_freshness": self.dump_freshness,
             "est_fill_minutes_limit": round(self.est_fill_minutes_limit, 1),
             "est_gp_per_hour_limit": self.est_gp_per_hour_limit,
             "flip_sharpe": round(self.flip_sharpe, 2),
@@ -717,6 +721,8 @@ class MarketState:
             dump_bounce_reason = "Trading within normal hourly range."
             dump_conservative_target: Optional[int] = None
             dump_full_target: Optional[int] = None
+            dump_age_sec: Optional[int] = None
+            dump_freshness = "NONE"
 
             if zscore_24h <= zscore_7d or candles_1h_count < 36:
                 ref_z = zscore_24h
@@ -733,6 +739,53 @@ class MarketState:
                 anchor_conservative = min(vwap_24h or base_vwap, vwap_7d or base_vwap)
                 dump_conservative_target = max(suggested_sell or 0, int(round(anchor_conservative * 0.99)))
                 dump_full_target = max(dump_conservative_target, int(round((vwap_7d or base_vwap) * 0.985)))
+
+                # True dump age: walk backward through 5m then 1h candles to find when drop began
+                if dump_drop_pct <= -2.0:
+                    drop_thresh = base_vwap * 0.98
+                    earliest_drop_ts = now - (low_age if low_age is not None else 0)
+                    hit_pre_dump = False
+                    c5_map = self.candles_5m.get(item_id)
+                    oldest_5m_ts = now
+                    if c5_map:
+                        for ts in sorted(c5_map.keys(), reverse=True):
+                            oldest_5m_ts = ts
+                            ah, al, _, _ = c5_map[ts]
+                            px = al or ah
+                            if not px:
+                                continue
+                            if px <= drop_thresh:
+                                earliest_drop_ts = min(earliest_drop_ts, ts)
+                            else:
+                                hit_pre_dump = True
+                                break
+                    if not hit_pre_dump:
+                        c1_map = self.candles_1h.get(item_id)
+                        if c1_map:
+                            for ts in sorted(c1_map.keys(), reverse=True):
+                                if ts >= oldest_5m_ts:
+                                    continue
+                                ah, al, _, _ = c1_map[ts]
+                                px = al or ah
+                                if not px:
+                                    continue
+                                if px <= drop_thresh:
+                                    earliest_drop_ts = min(earliest_drop_ts, ts)
+                                else:
+                                    break
+                    dump_age_sec = max(0, now - earliest_drop_ts)
+                    quote_age = min(
+                        low_age if low_age is not None else 99999,
+                        high_age if high_age is not None else 99999,
+                    )
+                    if quote_age > 3600 or dump_age_sec >= 12 * 3600:
+                        dump_freshness = "STALE"
+                    elif dump_age_sec < 1800 and quote_age <= 900:
+                        dump_freshness = "FRESH"
+                    elif dump_age_sec < 3 * 3600 and quote_age <= 1800:
+                        dump_freshness = "ACTIVE"
+                    else:
+                        dump_freshness = "AGING"
 
                 trend_7d_drift_pct = cs.trend_7d_pct
                 is_sudden_shock = zscore_24h <= -1.6 and trend_7d_drift_pct > -4.5
@@ -861,6 +914,8 @@ class MarketState:
                 dump_bounce_reason=dump_bounce_reason,
                 dump_conservative_target=dump_conservative_target,
                 dump_full_target=dump_full_target,
+                dump_age_sec=dump_age_sec,
+                dump_freshness=dump_freshness,
                 est_fill_minutes_limit=est_fill_min,
                 est_gp_per_hour_limit=est_gp_per_hour_limit,
                 flip_sharpe=flip_sharpe,

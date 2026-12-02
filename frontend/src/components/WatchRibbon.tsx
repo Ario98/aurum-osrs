@@ -163,7 +163,6 @@ export function WatchRibbon({ items, activeItemId, onOpenItem, onRemoveItem }: P
               const chg24h = w.price_change_24h_pct ?? 0;
               const ofi = w.ofi_1h ?? w.ofi_5m ?? 0;
               const buyFlowPct = Math.max(8, Math.min(92, Math.round(((ofi + 1) / 2) * 100)));
-              const hasTrigger = w.triggered.length > 0;
               const isUp = chg1h > 0.15 || (Math.abs(chg1h) <= 0.15 && ofi > 0.25);
               const isDown = chg1h < -0.15 || (Math.abs(chg1h) <= 0.15 && ofi < -0.25);
               const flash = flashes[w.item_id];
@@ -185,21 +184,13 @@ export function WatchRibbon({ items, activeItemId, onOpenItem, onRemoveItem }: P
                     ? 'border-rose-400/75 bg-rose-500/[0.14] shadow-[0_0_24px_rgba(244,63,94,0.22)]'
                     : isSelected
                       ? 'border-amber-400/65 bg-amber-500/[0.09] shadow-[0_0_20px_rgba(245,158,11,0.14)]'
-                      : hasTrigger
-                        ? 'border-amber-500/45 bg-amber-500/[0.06] hover:border-amber-400/65'
-                        : isUp
-                          ? 'border-emerald-500/20 bg-[#0b0f0e] hover:border-emerald-400/45'
-                          : isDown
-                            ? 'border-rose-500/20 bg-[#110b0e] hover:border-rose-400/45'
-                            : 'border-white/[0.08] bg-[#0c0c11] hover:border-white/[0.2]';
+                      : isUp
+                        ? 'border-emerald-500/20 bg-[#0b0f0e] hover:border-emerald-400/45'
+                        : isDown
+                          ? 'border-rose-500/20 bg-[#110b0e] hover:border-rose-400/45'
+                          : 'border-white/[0.08] bg-[#0c0c11] hover:border-white/[0.2]';
 
-              const dotColor = hasTrigger
-                ? 'bg-amber-400 animate-pulse'
-                : isUp
-                  ? 'bg-emerald-400'
-                  : isDown
-                    ? 'bg-rose-400'
-                    : 'bg-zinc-500';
+              const dotColor = isUp ? 'bg-emerald-400' : isDown ? 'bg-rose-400' : 'bg-zinc-500';
 
               const trendBadgeCls = isUp
                 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/25'
@@ -294,11 +285,7 @@ export function WatchRibbon({ items, activeItemId, onOpenItem, onRemoveItem }: P
                         {chg1h.toFixed(1)}%
                       </span>
 
-                      {hasTrigger ? (
-                        <span className="rounded-md bg-amber-500/20 px-1.5 py-0.5 font-sans text-[9px] font-bold uppercase text-amber-300">
-                          Alert Hit
-                        </span>
-                      ) : mlProb !== undefined && mlRoi !== undefined ? (
+                      {mlProb !== undefined && mlRoi !== undefined ? (
                         <span
                           className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-semibold ${
                             mlProb >= 62

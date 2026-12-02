@@ -174,22 +174,36 @@ async def market_scanner(
     request: Request,
     q: str = Query(default=""),
     preset: str = Query(
-        default="all",
-        pattern="^(all|fast_flip|overnight|dump_sniper|alch_floor|tax_exempt|mega_rares)$",
+        default="top_flips",
+        pattern="^(top_flips|all|fast_flip|overnight|dump_sniper|alch_floor|tax_exempt|mega_rares)$",
     ),
     members: Optional[bool] = Query(default=None),
+    cash_stack: Optional[int] = Query(default=None, ge=10_000),
     min_price: Optional[int] = Query(default=None, ge=0),
     max_price: Optional[int] = Query(default=None, ge=0),
     min_vol_24h: int = Query(default=0, ge=0),
     min_roi: Optional[float] = Query(default=None),
     min_safety: int = Query(default=0, ge=0, le=100),
+    tax_exempt_only: bool = Query(default=False),
+    min_ml_prob: Optional[float] = Query(default=None, ge=0, le=100),
+    ml_boost: bool = Query(default=True),
     hide_stale: bool = Query(default=True),
     sort_by: str = Query(default="overall_score"),
     sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
-    limit: int = Query(default=250, ge=1, le=5000),
+    limit: int = Query(default=500, ge=1, le=5000),
 ) -> dict[str, Any]:
     state = request.app.state.market_state
     query_lower = q.strip().lower()
+
+    ml = getattr(request.app.state, "ml_predictor", None)
+    settings = getattr(request.app.state, "settings", None)
+    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings) if settings is not None else True
+    ml_preds = ml.predictions if (ml_allowed and ml is not None and ml.loaded) else {}
+    ml_validated = bool(ml_allowed and ml is not None and ml.validated)
+    eff_ml_boost = bool(ml_boost and ml_validated)
+
+    # Bank-aware affordable cap when user is on top_flips without a manual max_price
+    eff_cash_cap = int(cash_stack * 0.85) if (cash_stack and preset == "top_flips" and max_price is None and not query_lower) else None
 
     filtered = []
     for m in state.metrics.values():
@@ -206,17 +220,35 @@ async def market_scanner(
             continue
         if max_price is not None and (m.low or 0) > max_price:
             continue
+        if eff_cash_cap is not None and (m.low or 0) > eff_cash_cap:
+            continue
         if m.vol_24h < min_vol_24h:
             continue
         if min_roi is not None and m.net_roi_pct < min_roi:
             continue
         if m.safety_score < min_safety:
             continue
+        if tax_exempt_only and not m.is_tax_exempt:
+            continue
 
-        if preset == "fast_flip" and m.fast_flip_score < 20:
-            continue
-        elif preset == "overnight" and m.overnight_score < 20:
-            continue
+        pred = ml_preds.get(m.id)
+        if min_ml_prob is not None:
+            if pred is None or (pred.prob_12h_win * 100.0) < min_ml_prob:
+                continue
+
+        if preset == "top_flips" and not query_lower:
+            if m.net_margin <= 0 or m.vol_1h < 3 or m.vol_24h < 30 or m.safety_score < 45:
+                continue
+            if "QUEUE_LOCKED" in m.manipulation_flags:
+                continue
+            if max(m.fast_flip_score, m.overnight_score, m.alch_floor_score) < 18:
+                continue
+        elif preset == "fast_flip":
+            if m.fast_flip_score < 20 or "QUEUE_LOCKED" in m.manipulation_flags:
+                continue
+        elif preset == "overnight":
+            if m.overnight_score < 20 or "QUEUE_LOCKED" in m.manipulation_flags:
+                continue
         elif preset == "dump_sniper" and m.dump_sniper_score < 20:
             continue
         elif preset == "alch_floor" and m.alch_floor_score < 15:
@@ -254,11 +286,6 @@ async def market_scanner(
     sort_field = sort_by if sort_by in valid_sort_fields else "overall_score"
     reverse = sort_dir == "desc"
 
-    ml = getattr(request.app.state, "ml_predictor", None)
-    settings = getattr(request.app.state, "settings", None)
-    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings) if settings is not None else True
-    ml_preds = ml.predictions if (ml_allowed and ml is not None and ml.loaded) else {}
-
     def _sort_key(item: Any) -> Any:
         if sort_field == "ml_prob_12h":
             p = ml_preds.get(item.id)
@@ -272,6 +299,11 @@ async def market_scanner(
         val = getattr(item, sort_field, 0)
         if val is None:
             return "" if sort_field == "name" else -1e18
+        if eff_ml_boost and sort_field in ("overall_score", "fast_flip_score", "overnight_score"):
+            p = ml_preds.get(item.id)
+            if p is not None:
+                prob = p.prob_12h_win if sort_field == "overnight_score" else p.prob_4h_win
+                val = float(val) * (0.78 + 0.44 * prob)
         return val
 
     filtered.sort(key=_sort_key, reverse=reverse)
@@ -280,12 +312,166 @@ async def market_scanner(
         d = m.to_dict()
         pred = ml_preds.get(m.id)
         d["ml"] = pred.to_dict() if pred is not None else None
+        if cash_stack and m.low and m.low > 0 and m.net_margin > 0:
+            max_qty = min(m.buy_limit if m.buy_limit > 0 else 5000, max(1, int((cash_stack * 0.35) // m.low)))
+            d["bank_est_profit"] = int(max_qty * m.net_margin)
+            d["bank_est_qty"] = int(max_qty)
+        else:
+            d["bank_est_profit"] = m.max_profit_per_limit
+            d["bank_est_qty"] = m.buy_limit
         items_out.append(d)
 
     return {
         "total_matched": len(filtered),
         "recompute_ms": round(state.last_recompute_ms, 2),
+        "ml_meta": {
+            "loaded": bool(ml_preds),
+            "validated": ml_validated,
+            "boost_active": eff_ml_boost,
+        },
         "items": items_out,
+    }
+
+
+@router.get("/drops")
+async def get_market_drops(
+    request: Request,
+    q: str = Query(default=""),
+    members: bool = Query(default=True),
+    freshness: str = Query(default="active", pattern="^(fresh|active|all)$"),
+    min_drop_pct: float = Query(default=2.5, ge=1.0, le=50.0),
+    min_vol_24h: int = Query(default=50, ge=0),
+    sort_by: str = Query(default="freshness_score"),
+    sort_dir: str = Query(default="desc", pattern="^(asc|desc)$"),
+    limit: int = Query(default=150, ge=1, le=500),
+) -> dict[str, Any]:
+    """Dedicated Drops / Dumps scanner with true dump age & staleness classification."""
+    from app.engine.tax import calculate_ge_tax
+
+    state = request.app.state.market_state
+    ml = getattr(request.app.state, "ml_predictor", None)
+    settings = getattr(request.app.state, "settings", None)
+    ml_allowed = has_feature(FeatureKey.ML_PREDICTIONS, settings) if settings is not None else True
+    ml_preds = ml.predictions if (ml_allowed and ml is not None and ml.loaded) else {}
+    query_lower = q.strip().lower()
+
+    fresh_rank_bonus = {"FRESH": 32.0, "ACTIVE": 18.0, "AGING": 4.0, "STALE": -22.0, "NONE": -30.0}
+    drops: list[dict[str, Any]] = []
+    counts = {"fresh": 0, "active": 0, "aging": 0, "stale": 0}
+
+    for m in state.metrics.values():
+        if not members and m.members:
+            continue
+        if query_lower and query_lower not in m.name.lower() and query_lower != str(m.id):
+            continue
+        if not m.low or m.low <= 0 or not m.dump_baseline_vwap:
+            continue
+        drop_mag = abs(m.dump_drop_pct) if m.dump_drop_pct < 0 else 0.0
+        if drop_mag < min_drop_pct:
+            continue
+        if m.vol_24h < min_vol_24h or m.vol_1h < 2:
+            continue
+        if "QUEUE_LOCKED" in m.manipulation_flags:
+            continue
+
+        fr = m.dump_freshness or "STALE"
+        if fr == "FRESH":
+            counts["fresh"] += 1
+        elif fr == "ACTIVE":
+            counts["active"] += 1
+        elif fr == "AGING":
+            counts["aging"] += 1
+        else:
+            counts["stale"] += 1
+
+        if freshness == "fresh" and fr != "FRESH":
+            continue
+        if freshness == "active" and fr not in ("FRESH", "ACTIVE"):
+            continue
+
+        target = m.dump_conservative_target or m.suggested_sell or m.high or m.low
+        tax_rebound = calculate_ge_tax(target, item_name=m.name, exempt=m.is_tax_exempt)
+        rebound_net = target - m.low - tax_rebound
+        rebound_roi = (rebound_net / m.low * 100.0) if m.low > 0 else 0.0
+
+        # Flow status: is it bouncing, stabilizing, or still a falling knife?
+        if m.ofi_5m >= 0.18 or (m.ofi_5m >= 0.05 and m.ofi_1h >= 0.1):
+            flow_status = "BOUNCING"
+        elif m.ofi_5m <= -0.25 or (m.ofi_1h <= -0.35 and m.ofi_5m <= -0.08):
+            flow_status = "BLEEDING"
+        else:
+            flow_status = "STABILIZING"
+
+        pred = ml_preds.get(m.id)
+        freshness_score = (
+            m.dump_sniper_score * 0.65
+            + drop_mag * 2.4
+            + max(-10.0, min(25.0, rebound_roi * 2.5))
+            + fresh_rank_bonus.get(fr, 0.0)
+            + (8.0 if flow_status == "BOUNCING" else (-8.0 if flow_status == "BLEEDING" else 0.0))
+        )
+
+        drops.append(
+            {
+                "id": m.id,
+                "name": m.name,
+                "icon": m.icon,
+                "buy_limit": m.buy_limit,
+                "is_tax_exempt": m.is_tax_exempt,
+                "is_mega_rare_capped": m.is_mega_rare_capped,
+                "low": m.low,
+                "high": m.high,
+                "low_age_sec": m.low_age_sec,
+                "high_age_sec": m.high_age_sec,
+                "dump_timeframe": m.dump_timeframe,
+                "dump_baseline_vwap": m.dump_baseline_vwap,
+                "dump_drop_pct": round(m.dump_drop_pct, 2),
+                "dump_age_sec": m.dump_age_sec,
+                "dump_freshness": fr,
+                "dump_bounce_outlook": m.dump_bounce_outlook,
+                "dump_bounce_reason": m.dump_bounce_reason,
+                "target_price": target,
+                "full_target_price": m.dump_full_target,
+                "rebound_net_unit": int(rebound_net),
+                "rebound_roi_pct": round(rebound_roi, 2),
+                "vol_5m": m.vol_5m,
+                "vol_1h": m.vol_1h,
+                "vol_1h_high": m.vol_1h_high,
+                "vol_1h_low": m.vol_1h_low,
+                "vol_24h": m.vol_24h,
+                "volume_spike_ratio": round(m.volume_spike_ratio, 2),
+                "ofi_5m": round(m.ofi_5m, 3),
+                "ofi_1h": round(m.ofi_1h, 3),
+                "flow_status": flow_status,
+                "safety_score": m.safety_score,
+                "freshness_score": round(freshness_score, 2),
+                "ml": pred.to_dict() if pred is not None else None,
+            }
+        )
+
+    reverse = sort_dir == "desc"
+
+    def _drop_key(d: dict[str, Any]) -> Any:
+        if sort_by == "dump_age_sec":
+            return d["dump_age_sec"] if d["dump_age_sec"] is not None else 10**9
+        if sort_by == "dump_drop_pct":
+            return abs(d["dump_drop_pct"])
+        if sort_by == "rebound_roi_pct":
+            return d["rebound_roi_pct"]
+        if sort_by == "ofi_1h":
+            return d["ofi_1h"]
+        if sort_by == "vol_1h":
+            return d["vol_1h"]
+        if sort_by == "ml_prob_12h":
+            return (d["ml"] or {}).get("prob_12h_pct", -1.0)
+        return d["freshness_score"]
+
+    drops.sort(key=_drop_key, reverse=reverse)
+    return {
+        "timestamp": state.last_latest_update or int(time.time()),
+        "total_matched": len(drops),
+        "counts": counts,
+        "drops": drops[:limit],
     }
 
 

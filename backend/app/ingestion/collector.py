@@ -273,7 +273,6 @@ class CollectorService:
             self.state.update_latest(latest)
             await self.repo.upsert_latest_prices(latest)
             recompute_ms = self.state.recompute_all_metrics()
-            await self.alerts.scan_and_dispatch(self.state)
             await self.broadcast_cb(
                 {
                     "type": "market_tick",
@@ -306,7 +305,6 @@ class CollectorService:
                     self.state.update_latest(latest)
                     await self.repo.upsert_latest_prices(latest)
                     recompute_ms = self.state.recompute_all_metrics()
-                    await self.alerts.scan_and_dispatch(self.state)
                     await self.broadcast_cb(
                         {
                             "type": "market_tick",
