@@ -980,7 +980,7 @@ class Repository:
     async def grade_ml_snapshots(self) -> dict[str, int]:
         """Grade matured 30m, 4h, and 12h ML snapshots against realized post-2%-tax GE candle prices."""
         import numpy as np
-        from app.engine.tax import compute_ge_tax
+        from app.engine.tax import calculate_ge_tax
 
         now = int(time.time())
         graded_30m = 0
@@ -1025,7 +1025,7 @@ class Repository:
             tot_lvol = sum(int(c["low_vol"] or 0) for c in crows)
             two_sided = tot_hvol >= 2 and tot_lvol >= 2
             realized_sell = int(round(float(np.percentile(highs, 60)) * 0.999)) if two_sided else entry
-            tax = compute_ge_tax(realized_sell, is_exempt=exempt)
+            tax = calculate_ge_tax(realized_sell, exempt=exempt)
             roi_pct = max(-15.0, min(20.0, (realized_sell - entry - tax) / float(entry) * 100.0))
             won = 1 if (two_sided and roi_pct >= 0.25) else 0
             updates_30m.append((realized_sell, round(roi_pct, 2), won, now, int(r["id"])))
@@ -1079,7 +1079,7 @@ class Repository:
             highs = [int(c["avg_high"]) for c in crows]
             tot_hvol = sum(int(c["high_vol"] or 0) for c in crows)
             realized_sell = int(round(float(np.percentile(highs, 75)) * 0.998)) if tot_hvol >= 2 else entry
-            tax = compute_ge_tax(realized_sell, is_exempt=exempt)
+            tax = calculate_ge_tax(realized_sell, exempt=exempt)
             roi_pct = max(-25.0, min(40.0, (realized_sell - entry - tax) / float(entry) * 100.0))
             won = 1 if roi_pct >= 0.5 else 0
             updates_4h.append((realized_sell, round(roi_pct, 2), won, now, int(r["id"])))
@@ -1133,7 +1133,7 @@ class Repository:
             highs = [int(c["avg_high"]) for c in crows]
             tot_hvol = sum(int(c["high_vol"] or 0) for c in crows)
             realized_sell = int(round(float(np.percentile(highs, 75)) * 0.998)) if tot_hvol >= 4 else entry
-            tax = compute_ge_tax(realized_sell, is_exempt=exempt)
+            tax = calculate_ge_tax(realized_sell, exempt=exempt)
             roi_pct = max(-25.0, min(50.0, (realized_sell - entry - tax) / float(entry) * 100.0))
             won = 1 if roi_pct >= 1.2 else 0
             updates_12h.append((realized_sell, round(roi_pct, 2), won, now, int(r["id"])))
