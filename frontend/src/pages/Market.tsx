@@ -8,16 +8,12 @@ import {
   Brain,
   Check,
   Copy,
-  RotateCcw,
-  Search,
-  SlidersHorizontal,
   Star,
-  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VolumeIndicator } from '../components/VolumeIndicator';
 import type { ItemMetrics, MLMeta, ScannerPreset } from '../types';
-import { formatGp, formatSignedGp, parseGpInput, wikiIconUrl } from '../utils/format';
+import { formatGp, formatSignedGp, wikiIconUrl } from '../utils/format';
 
 const FOCUS_PRESETS: { key: ScannerPreset; label: string; defaultSort: string }[] = [
   { key: 'top_flips', label: 'Top Flips', defaultSort: 'overall_score' },
@@ -50,20 +46,7 @@ export function Market({
   onOpenChart,
   onOpenMlLab,
 }: Props) {
-  const [query, setQuery] = useState('');
   const [preset, setPreset] = useState<ScannerPreset>('top_flips');
-  const [filtersOpen, setFiltersOpen] = useState(false);
-
-  // Collapsible filter drawer controls
-  const [minPriceDraft, setMinPriceDraft] = useState('');
-  const [maxPriceDraft, setMaxPriceDraft] = useState('');
-  const [minVol, setMinVol] = useState(0);
-  const [minRoi, setMinRoi] = useState<number | null>(null);
-  const [minSafety, setMinSafety] = useState(0);
-  const [taxExemptOnly, setTaxExemptOnly] = useState(false);
-  const [highAiOnly, setHighAiOnly] = useState(false);
-  const [hideStale, setHideStale] = useState(true);
-
   const [sortBy, setSortBy] = useState('overall_score');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
   const [items, setItems] = useState<ItemMetrics[]>([]);
@@ -74,46 +57,15 @@ export function Market({
 
   const parentRef = useRef<HTMLDivElement | null>(null);
 
-  const activeFilterCount =
-    (minPriceDraft.trim() ? 1 : 0) +
-    (maxPriceDraft.trim() ? 1 : 0) +
-    (minVol > 0 ? 1 : 0) +
-    (minRoi !== null ? 1 : 0) +
-    (minSafety > 0 ? 1 : 0) +
-    (taxExemptOnly ? 1 : 0) +
-    (highAiOnly ? 1 : 0) +
-    (!hideStale ? 1 : 0);
-
-  const resetFilters = () => {
-    setMinPriceDraft('');
-    setMaxPriceDraft('');
-    setMinVol(0);
-    setMinRoi(null);
-    setMinSafety(0);
-    setTaxExemptOnly(false);
-    setHighAiOnly(false);
-    setHideStale(true);
-  };
-
   const fetchItems = useCallback(async () => {
     setLoading(true);
     try {
-      const parsedMin = minPriceDraft.trim() ? parseGpInput(minPriceDraft) : null;
-      const parsedMax = maxPriceDraft.trim() ? parseGpInput(maxPriceDraft) : null;
       const res = await api.scanner({
-        q: query,
         preset,
         members,
         cash_stack: cashStack,
-        min_price: parsedMin && parsedMin > 0 ? parsedMin : undefined,
-        max_price: parsedMax && parsedMax > 0 ? parsedMax : undefined,
-        min_vol_24h: query ? 0 : minVol,
-        min_roi: minRoi ?? undefined,
-        min_safety: query ? 0 : minSafety,
-        tax_exempt_only: taxExemptOnly,
-        min_ml_prob: highAiOnly ? 60 : undefined,
         ml_boost: mlBoost,
-        hide_stale: hideStale,
+        hide_stale: true,
         sort_by: sortBy,
         sort_dir: sortDir,
         limit: 1200,
@@ -124,29 +76,11 @@ export function Market({
     } finally {
       setLoading(false);
     }
-  }, [
-    query,
-    preset,
-    members,
-    cashStack,
-    minPriceDraft,
-    maxPriceDraft,
-    minVol,
-    minRoi,
-    minSafety,
-    taxExemptOnly,
-    highAiOnly,
-    mlBoost,
-    hideStale,
-    sortBy,
-    sortDir,
-  ]);
+  }, [preset, members, cashStack, mlBoost, sortBy, sortDir]);
 
   useEffect(() => {
-    const delay = query || minPriceDraft || maxPriceDraft ? 160 : 0;
-    const id = window.setTimeout(fetchItems, delay);
-    return () => window.clearTimeout(id);
-  }, [fetchItems, tickVersion, query, minPriceDraft, maxPriceDraft]);
+    fetchItems();
+  }, [fetchItems, tickVersion]);
 
   const rowVirtualizer = useVirtualizer({
     count: items.length,
@@ -202,72 +136,29 @@ export function Market({
 
   return (
     <div className="space-y-3">
-      {/* Unified Single Control Bar */}
+      {/* Clean Single Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Quick Focus Pills */}
-          <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-[#0a0a0e] p-1">
-            {FOCUS_PRESETS.map((p) => (
-              <button
-                key={p.key}
-                type="button"
-                onClick={() => {
-                  setPreset(p.key);
-                  setSortBy(p.defaultSort);
-                  setSortDir('desc');
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                  preset === p.key
-                    ? 'bg-zinc-100 text-zinc-950 shadow-xs'
-                    : 'text-zinc-400 hover:text-zinc-100'
-                }`}
-              >
-                {p.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Inline Search */}
-          <div className="relative w-52 sm:w-64">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter items..."
-              className="w-full rounded-xl border border-white/[0.08] bg-[#0a0a0e] py-2 pl-8 pr-7 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="absolute right-2 top-2 rounded p-0.5 text-zinc-500 hover:text-zinc-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-
-          {/* Collapsible Filters Toggle */}
-          <button
-            type="button"
-            onClick={() => setFiltersOpen((o) => !o)}
-            className={`flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold transition ${
-              filtersOpen || activeFilterCount > 0
-                ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
-                : 'border-white/[0.08] bg-[#0a0a0e] text-zinc-300 hover:border-white/[0.18] hover:text-white'
-            }`}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>Filters</span>
-            {activeFilterCount > 0 && (
-              <span className="rounded-md bg-amber-400 px-1.5 py-0.2 text-[10px] font-bold text-zinc-950 font-mono-num">
-                {activeFilterCount}
-              </span>
-            )}
-          </button>
+        <div className="inline-flex items-center gap-0.5 rounded-xl border border-white/[0.08] bg-[#0a0a0e] p-1">
+          {FOCUS_PRESETS.map((p) => (
+            <button
+              key={p.key}
+              type="button"
+              onClick={() => {
+                setPreset(p.key);
+                setSortBy(p.defaultSort);
+                setSortDir('desc');
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                preset === p.key
+                  ? 'bg-zinc-100 text-zinc-950 shadow-xs'
+                  : 'text-zinc-400 hover:text-zinc-100'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
         </div>
 
-        {/* Right: ML Boost + Count */}
         <div className="flex items-center gap-2.5">
           {mlMeta?.loaded ? (
             <button
@@ -304,127 +195,7 @@ export function Market({
         </div>
       </div>
 
-      {/* Collapsible Filter Drawer (clean, shown only on press) */}
-      {filtersOpen && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/[0.08] bg-[#0b0b10] px-4 py-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            {/* Price Range */}
-            <div className="flex items-center gap-1.5">
-              <span className="text-[11px] text-zinc-500">Price</span>
-              <input
-                value={minPriceDraft}
-                onChange={(e) => setMinPriceDraft(e.target.value)}
-                placeholder="Min (50k)"
-                className="w-24 rounded-lg border border-white/[0.1] bg-[#060609] px-2 py-1 text-xs font-mono-num text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 outline-none"
-              />
-              <span className="text-zinc-600">–</span>
-              <input
-                value={maxPriceDraft}
-                onChange={(e) => setMaxPriceDraft(e.target.value)}
-                placeholder="Max (50m)"
-                className="w-24 rounded-lg border border-white/[0.1] bg-[#060609] px-2 py-1 text-xs font-mono-num text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 outline-none"
-              />
-            </div>
-
-            {/* Min 24h Vol */}
-            <label className="flex items-center gap-1.5">
-              <span className="text-[11px] text-zinc-500">Min Vol</span>
-              <select
-                value={minVol}
-                onChange={(e) => setMinVol(Number(e.target.value))}
-                className="rounded-lg border border-white/[0.1] bg-[#060609] px-2 py-1 text-xs text-zinc-200 outline-none"
-              >
-                <option value={0}>Any</option>
-                <option value={50}>50+/d</option>
-                <option value={250}>250+/d</option>
-                <option value={1000}>1k+/d</option>
-                <option value={10000}>10k+/d</option>
-              </select>
-            </label>
-
-            {/* Min ROI */}
-            <label className="flex items-center gap-1.5">
-              <span className="text-[11px] text-zinc-500">Min ROI</span>
-              <select
-                value={minRoi === null ? '' : String(minRoi)}
-                onChange={(e) => setMinRoi(e.target.value === '' ? null : Number(e.target.value))}
-                className="rounded-lg border border-white/[0.1] bg-[#060609] px-2 py-1 text-xs text-zinc-200 outline-none"
-              >
-                <option value="">Any</option>
-                <option value="0.5">0.5%+</option>
-                <option value="1">1%+</option>
-                <option value="2">2%+</option>
-                <option value="4">4%+</option>
-              </select>
-            </label>
-
-            {/* Min Safety */}
-            <label className="flex items-center gap-1.5">
-              <span className="text-[11px] text-zinc-500">Safety</span>
-              <select
-                value={minSafety}
-                onChange={(e) => setMinSafety(Number(e.target.value))}
-                className="rounded-lg border border-white/[0.1] bg-[#060609] px-2 py-1 text-xs text-zinc-200 outline-none"
-              >
-                <option value={0}>Any</option>
-                <option value={45}>45+</option>
-                <option value={65}>65+</option>
-                <option value={80}>80+</option>
-              </select>
-            </label>
-
-            {/* Quick Toggle Pills */}
-            <button
-              type="button"
-              onClick={() => setTaxExemptOnly((v) => !v)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                taxExemptOnly
-                  ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                  : 'border-white/[0.08] bg-[#060609] text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              0% Tax Only
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setHighAiOnly((v) => !v)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                highAiOnly
-                  ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
-                  : 'border-white/[0.08] bg-[#060609] text-zinc-400 hover:text-zinc-200'
-              }`}
-            >
-              AI ≥ 60%
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setHideStale((v) => !v)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
-                hideStale
-                  ? 'border-white/[0.16] bg-white/[0.08] text-zinc-200'
-                  : 'border-white/[0.08] bg-[#060609] text-zinc-500 hover:text-zinc-200'
-              }`}
-            >
-              Hide Stale
-            </button>
-          </div>
-
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#060609] px-2.5 py-1 text-[11px] font-semibold text-zinc-400 hover:text-white transition"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Reset
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Clean 6-Column Virtualized Market Tape (Zero Strategy Labels on Rows) */}
+      {/* Clean 6-Column Virtualized Market Tape */}
       <div className="overflow-x-auto rounded-2xl border border-white/[0.08] bg-[#0a0a0e]">
         <div className="min-w-[820px]">
           <div
@@ -477,7 +248,7 @@ export function Market({
             <div className="flex h-64 items-center justify-center text-xs text-zinc-500">
               {loading
                 ? 'Scanning live OSRS Grand Exchange...'
-                : 'No items match these filters — try clearing filters or switching to All.'}
+                : 'No items matched right now — try switching focus tab.'}
             </div>
           ) : (
             <div ref={parentRef} className="h-[660px] overflow-auto">
@@ -512,7 +283,7 @@ export function Market({
                       }}
                       className={`group grid cursor-pointer ${gridCols} items-center gap-3 border-b border-white/[0.04] px-4 text-xs hover:bg-white/[0.035] transition-colors`}
                     >
-                      {/* 1. Item (Zero noisy badges) */}
+                      {/* 1. Item */}
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/[0.07] bg-[#121218]">
                           {item.icon && (
@@ -546,7 +317,7 @@ export function Market({
                         </div>
                       </div>
 
-                      {/* 2. Buy -> Sell (inline click-copy + net/unit) */}
+                      {/* 2. Buy -> Sell */}
                       <div className="font-mono-num">
                         <div className="flex items-center gap-1">
                           <button
@@ -600,7 +371,7 @@ export function Market({
                         </div>
                       </div>
 
-                      {/* 4. Activity (4-bar meter + vol/h + thin Buy/Sell hairline) */}
+                      {/* 4. Activity */}
                       <div className="font-mono-num pr-2">
                         <div className="flex items-center justify-between gap-2">
                           <VolumeIndicator

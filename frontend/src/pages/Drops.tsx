@@ -8,11 +8,9 @@ import {
   Clock,
   Copy,
   Flame,
-  Search,
   Star,
   TrendingDown,
   TrendingUp,
-  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { VolumeIndicator } from '../components/VolumeIndicator';
@@ -68,7 +66,6 @@ function freshnessBadge(freshness: DumpFreshness, ageSec: number | null) {
 }
 
 export function Drops({ members, tickVersion, starredIds, onToggleWatch, onOpenChart }: Props) {
-  const [query, setQuery] = useState('');
   const [freshness, setFreshness] = useState<FreshnessFilter>('active');
   const [minDrop, setMinDrop] = useState(3.0);
   const [sortBy, setSortBy] = useState('freshness_score');
@@ -81,11 +78,10 @@ export function Drops({ members, tickVersion, starredIds, onToggleWatch, onOpenC
     setLoading(true);
     try {
       const res = await api.drops({
-        q: query,
         members,
         freshness,
         min_drop_pct: minDrop,
-        min_vol_24h: query ? 0 : 60,
+        min_vol_24h: 60,
         sort_by: sortBy,
         sort_dir: sortDir,
         limit: 150,
@@ -94,12 +90,11 @@ export function Drops({ members, tickVersion, starredIds, onToggleWatch, onOpenC
     } finally {
       setLoading(false);
     }
-  }, [query, members, freshness, minDrop, sortBy, sortDir]);
+  }, [members, freshness, minDrop, sortBy, sortDir]);
 
   useEffect(() => {
-    const id = window.setTimeout(fetchDrops, query ? 160 : 0);
-    return () => window.clearTimeout(id);
-  }, [fetchDrops, tickVersion, query]);
+    fetchDrops();
+  }, [fetchDrops, tickVersion]);
 
   const toggleSort = (col: string) => {
     if (sortBy === col) {
@@ -200,25 +195,6 @@ export function Drops({ members, tickVersion, starredIds, onToggleWatch, onOpenC
                 {counts.fresh + counts.active + counts.aging + counts.stale}
               </span>
             </button>
-          </div>
-
-          <div className="relative w-48 sm:w-56">
-            <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-zinc-500" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter drops..."
-              className="w-full rounded-xl border border-white/[0.08] bg-[#0a0a0e] py-2 pl-8 pr-7 text-xs text-zinc-100 placeholder:text-zinc-600 focus:border-white/25 outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                onClick={() => setQuery('')}
-                className="absolute right-2 top-2 rounded p-0.5 text-zinc-500 hover:text-zinc-200"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
           </div>
         </div>
 
